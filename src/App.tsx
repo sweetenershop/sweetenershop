@@ -23,6 +23,10 @@ import { Footer } from './components/Footer';
 import { JournalView } from './components/JournalView';
 import { LibraryView } from './components/LibraryView';
 import { Navbar } from './components/Navbar';
+import {
+  PlaylistPlayerModal,
+  type ActivePlaylistQueue,
+} from './components/PlaylistPlayerModal';
 import { PlaylistsView } from './components/PlaylistsView';
 import { PrivacyView } from './components/PrivacyView';
 import { ProfileView } from './components/ProfileView';
@@ -46,9 +50,11 @@ import { buildAccountExportHtml, buildSubliminalTitleMap } from './lib/exportHtm
 import { moderateMessageText, type ModerationContext } from './lib/moderation';
 import { INITIAL_SUBLIMINALS, LEGACY_SUBLIMINAL_IDS } from './lib/seedData';
 import {
+  computeListenLeaderboard,
   EMPTY_PAYPAL_SETTINGS,
   formatHandle,
   getConversationId,
+  getTotalListens,
   isFreePackageTier,
   isRoutineDayListened,
   FIELD_LIMITS,
@@ -109,6 +115,12 @@ export default function App() {
   const autoSyncedYoutubeIdsRef = useRef<Set<string>>(new Set());
 
   const [selectedSubliminal, setSelectedSubliminal] = useState<Subliminal | null>(null);
+  const [activePlaylistQueueMeta, setActivePlaylistQueueMeta] = useState<{
+    id: string;
+    initialIndex: number;
+    isCustomPlaylist: boolean;
+  } | null>(null);
+  const [playlistPlayerMinimized, setPlaylistPlayerMinimized] = useState(false);
   const [studioOpen, setStudioOpen] = useState(false);
   const [studioEditTarget, setStudioEditTarget] = useState<Subliminal | null>(null);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
@@ -259,6 +271,7 @@ export default function App() {
                 avatarUrl: '',
                 websiteUrl: '',
                 followersCount: 0,
+                totalListens: 0,
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
@@ -344,7 +357,81 @@ export default function App() {
   // Authenticated real-time user data listeners (strictly gated on authReady + uid)
   const uid = user?.uid || null;
   const verified = user?.emailVerified === true;
+
+  const activePlaylistQueue = useMemo<ActivePlaylistQueue | null>(() => {
+    if (!user || !verified || !activePlaylistQueueMeta) return null;
+    const subliminalMap = new Map<string, Subliminal>();
+    subliminals.forEach((item) => subliminalMap.set(item.id, item));
+
+    if (!activePlaylistQueueMeta.isCustomPlaylist) {
+      const dailyTracks = dailySubliminalIds
+        .map((id) => subliminalMap.get(id))
+        .filter((item): item is Subliminal => Boolean(item));
+      if (dailyTracks.length === 0) return null;
+      return {
+        id: '__daily__',
+        name: "today's daily routine",
+        description: 'daily subliminals queue',
+        tracks: dailyTracks,
+        initialIndex: activePlaylistQueueMeta.initialIndex,
+        isCustomPlaylist: false,
+      };
+    }
+
+    const found = playlists.find((pl) => pl.id === activePlaylistQueueMeta.id);
+    if (!found) return null;
+    const plTracks = found.subliminalIds
+      .map((id) => subliminalMap.get(id))
+      .filter((item): item is Subliminal => Boolean(item));
+    if (plTracks.length === 0) return null;
+    return {
+      id: found.id,
+      name: found.name,
+      description: found.description,
+      tracks: plTracks,
+      initialIndex: activePlaylistQueueMeta.initialIndex,
+      isCustomPlaylist: true,
+    };
+  }, [user, verified, activePlaylistQueueMeta, subliminals, dailySubliminalIds, playlists]);
   const currentPublicProfile = uid ? profilesByUid[uid] || null : null;
+  const listenCountsRef = useRef<Record<string, number>>(listenCounts);
+  listenCountsRef.current = listenCounts;
+  const syncedPublicListensRef = useRef<string>('');
+  const listenLeaderboard = useMemo(
+    () => computeListenLeaderboard(profilesByUid),
+    [profilesByUid],
+  );
+
+  // Sync existing user's private listenCounts sum to publicProfiles/{uid}.totalListens so
+  // historical listens immediately count toward the gold/silver/bronze leaderboard badges.
+  useEffect(() => {
+    if (!authReady || !uid || !verified || !hasProfileDoc || !currentPublicProfile) return;
+    const actualTotal = getTotalListens(listenCounts);
+    const storedTotal =
+      typeof currentPublicProfile.totalListens === 'number'
+        ? currentPublicProfile.totalListens
+        : -1;
+    if (storedTotal === actualTotal) return;
+    const syncKey = `${uid}:${actualTotal}`;
+    if (syncedPublicListensRef.current === syncKey) return;
+    syncedPublicListensRef.current = syncKey;
+
+    void updateDoc(doc(db, 'publicProfiles', uid), {
+      totalListens: actualTotal,
+      updatedAt: serverTimestamp(),
+    })
+      .then(() => {
+        setProfilesByUid((prev) => {
+          const existing = prev[uid];
+          if (!existing) return prev;
+          return { ...prev, [uid]: { ...existing, totalListens: actualTotal } };
+        });
+      })
+      .catch((error) => {
+        syncedPublicListensRef.current = '';
+        console.error('Could not sync public listen count:', error);
+      });
+  }, [authReady, uid, verified, hasProfileDoc, currentPublicProfile, listenCounts]);
 
   useEffect(() => {
     if (!authReady || !uid || !verified || communityResults.length === 0) {
@@ -410,6 +497,8 @@ export default function App() {
             bio: '',
             avatarUrl: '',
             websiteUrl: '',
+            followersCount: 0,
+            totalListens: 0,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -793,6 +882,7 @@ export default function App() {
           avatarUrl: '',
           websiteUrl: '',
           followersCount: 0,
+          totalListens: 0,
           deactivated: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1029,13 +1119,30 @@ export default function App() {
       next.add(subliminalId);
       return next;
     });
-    const current = typeof listenCounts[subliminalId] === 'number' ? listenCounts[subliminalId] : 0;
+    const baseCounts = listenCountsRef.current;
+    const current = typeof baseCounts[subliminalId] === 'number' ? baseCounts[subliminalId] : 0;
     const nextCounts: Record<string, number> = {
-      ...listenCounts,
+      ...baseCounts,
       [subliminalId]: current + 1,
     };
+    listenCountsRef.current = nextCounts;
+    const nextTotal = getTotalListens(nextCounts);
     if (Object.keys(nextCounts).length <= 100) {
       await upsertPrivateProfileFields({ listenCounts: nextCounts });
+      if (profilesByUid[uid]) {
+        syncedPublicListensRef.current = `${uid}:${nextTotal}`;
+        setProfilesByUid((prev) => {
+          const existing = prev[uid];
+          if (!existing) return prev;
+          return { ...prev, [uid]: { ...existing, totalListens: nextTotal } };
+        });
+        void updateDoc(doc(db, 'publicProfiles', uid), {
+          totalListens: nextTotal,
+          updatedAt: serverTimestamp(),
+        }).catch((error) => {
+          console.error('Could not update public listen count:', error);
+        });
+      }
     }
     const todayLog = routineLogs.find((log) => log.dateKey === todayKey);
     if (!todayLog || !isRoutineDayListened(todayLog)) {
@@ -1704,6 +1811,8 @@ export default function App() {
           bio: payload.bio,
           avatarUrl: payload.avatarUrl,
           websiteUrl: payload.websiteUrl,
+          followersCount: 0,
+          totalListens: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -1715,6 +1824,7 @@ export default function App() {
           ownerId: uid,
           ...payload,
           followersCount: existing?.followersCount ?? 0,
+          totalListens: existing?.totalListens ?? 0,
           createdAt: existing?.createdAt || fallbackNow,
           updatedAt: fallbackNow,
         },
@@ -2400,6 +2510,7 @@ export default function App() {
         onSelectView={handleSelectView}
         user={user}
         publicProfile={currentPublicProfile}
+        listenRank={uid ? listenLeaderboard.rankByUid[uid] : undefined}
         isAdmin={isAdmin}
         onSignIn={() => void handleSignIn()}
         onSignOut={() => void handleSignOut()}
@@ -2464,6 +2575,10 @@ export default function App() {
             onToggleCalendarDay={handleToggleCalendarDay}
             onToggleHydratedToday={handleToggleHydratedToday}
             onSaveIntentionToday={handleSaveIntentionToday}
+            onOpenPlaylistQueue={(meta) => {
+              setActivePlaylistQueueMeta(meta);
+              setPlaylistPlayerMinimized(false);
+            }}
           />
         )}
 
@@ -2646,6 +2761,22 @@ export default function App() {
           onDeleteAccountPermanently={handleDeleteAccountPermanently}
         />
       )}
+
+      <PlaylistPlayerModal
+        queue={activePlaylistQueue}
+        minimized={playlistPlayerMinimized}
+        onMinimizedChange={setPlaylistPlayerMinimized}
+        onClose={() => {
+          setActivePlaylistQueueMeta(null);
+          setPlaylistPlayerMinimized(false);
+        }}
+        completedTodayIds={completedTodayIds}
+        listenCounts={listenCounts}
+        onRecordListen={handleRecordListen}
+        onToggleCompletedToday={handleToggleCompletedToday}
+        onOpenSheet={(track) => setSelectedSubliminal(track)}
+        onRemoveTrack={handleToggleTrackInPlaylist}
+      />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>

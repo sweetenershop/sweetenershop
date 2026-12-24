@@ -106,6 +106,7 @@
         "avatarUrl": { "type": "string" },
         "websiteUrl": { "type": "string", "maxLength": 200 },
         "followersCount": { "type": "number" },
+        "totalListens": { "type": "number", "description": "Total public subliminal listen count used for top-3 gold/silver/bronze badges." },
         "deactivated": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

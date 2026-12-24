@@ -23,12 +23,15 @@ import {
 import { collection, getDocs, limit, query } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
+  computeListenLeaderboard,
   computeStreak,
   FIELD_LIMITS,
   formatHandle,
   formatJoinedMonthYear,
   getPostHashtags,
+  getTotalListens,
   isValidJournalPhotoUrl,
+  LISTEN_RANK_META,
   type AppView,
   type CommunityResult,
   type Conversation,
@@ -45,6 +48,7 @@ import { CommunitySearchBar } from './CommunitySearchBar';
 import { FeedPostModal } from './FeedPostModal';
 import { HashtagStory } from './HashtagText';
 import { MessagesModal } from './MessagesModal';
+import { RankedAvatar } from './RankedAvatar';
 import type { ReportTarget } from './ReportModal';
 
 interface ProfileViewProps {
@@ -224,6 +228,16 @@ export function ProfileView({
         : null,
     [communityResults, selectedPost],
   );
+
+  const listenLeaderboard = useMemo(
+    () => computeListenLeaderboard(profilesByUid),
+    [profilesByUid],
+  );
+  const viewedRank = targetUid ? listenLeaderboard.rankByUid[targetUid] : undefined;
+  const localTotalListens = useMemo(() => getTotalListens(listenCounts), [listenCounts]);
+  const resolvedTotalListens = isOwnProfile
+    ? Math.max(localTotalListens, viewedProfile?.totalListens ?? 0)
+    : Math.max(0, Math.floor(viewedProfile?.totalListens ?? 0));
 
   const isFollowingViewed = Boolean(targetUid && followingIds.has(targetUid));
   const resolvedFollowersCount =
@@ -504,20 +518,13 @@ export function ProfileView({
         {/* Instagram-style 2-column profile header in soft-edge film tones */}
         <header className="flex flex-col sm:flex-row items-start sm:items-center gap-7 sm:gap-12 pb-8 border-b border-[#6F4B3B]/45">
           <div className="shrink-0">
-            <div className="w-24 h-24 sm:w-36 sm:h-36 rounded-full border border-[#6F4B3B]/75 bg-[#1D1C1A] p-1 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
-              {resolvedAvatar ? (
-                <img
-                  src={resolvedAvatar}
-                  alt={resolvedDisplayName}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full rounded-full object-cover contrast-[0.96] saturate-[0.93]"
-                />
-              ) : (
-                <div className="w-full h-full rounded-full bg-[#2A2E2B] flex items-center justify-center font-serif italic text-4xl sm:text-5xl text-[#D6A586]">
-                  {resolvedDisplayName.slice(0, 1).toLowerCase()}
-                </div>
-              )}
-            </div>
+            <RankedAvatar
+              src={resolvedAvatar}
+              alt={resolvedDisplayName}
+              initial={resolvedDisplayName.slice(0, 1).toLowerCase()}
+              rank={viewedRank}
+              size="lg"
+            />
           </div>
 
           <div className="flex-1 min-w-0 space-y-4 w-full">
@@ -635,19 +642,26 @@ export function ProfileView({
                 <span className="font-medium text-[#E8DCE0]">{resolvedFollowingCount}</span>{' '}
                 <span className="text-[#C7B6D4]">following</span>
               </button>
-              {isOwnProfile && (
-                <div>
-                  <span className="font-medium text-[#E8DCE0]">
-                    {Object.values(listenCounts).reduce((sum, count) => sum + (count || 0), 0)}
-                  </span>{' '}
-                  <span className="text-[#C7B6D4]">listens</span>
-                </div>
-              )}
+              <div>
+                <span className="font-medium text-[#E8DCE0]">{resolvedTotalListens}</span>{' '}
+                <span className="text-[#C7B6D4]">
+                  {resolvedTotalListens === 1 ? 'listen' : 'listens'}
+                </span>
+              </div>
             </div>
 
-            {/* Name, joined date & bio (no links) */}
+            {/* Name, rank label, joined date & bio (no links) */}
             <div className="space-y-1.5">
-              <p className="font-serif text-lg text-[#D6A586]">{resolvedDisplayName}</p>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <p className="font-serif text-lg text-[#D6A586]">{resolvedDisplayName}</p>
+                {viewedRank && (
+                  <span
+                    className={`text-[11px] font-medium tracking-[0.02em] ${LISTEN_RANK_META[viewedRank].textClass}`}
+                  >
+                    {LISTEN_RANK_META[viewedRank].placeLabel}
+                  </span>
+                )}
+              </div>
               {resolvedBio ? (
                 <p className="text-sm text-[#E8DCE0]/90 leading-relaxed max-w-lg whitespace-pre-wrap">
                   {resolvedBio}
@@ -1293,22 +1307,26 @@ export function ProfileView({
                       }}
                       className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-[#2A2E2B]/65 transition-colors cursor-pointer"
                     >
-                      {avatar ? (
-                        <img
-                          src={avatar}
-                          alt={name}
-                          referrerPolicy="no-referrer"
-                          className="w-8 h-8 rounded-full object-cover border border-[#6F4B3B]/70 contrast-[0.96] saturate-[0.93] shrink-0"
-                        />
-                      ) : (
-                        <div className="w-8 h-8 rounded-full bg-[#2A2E2B] border border-[#6F4B3B]/60 flex items-center justify-center font-serif italic text-xs text-[#D6A586] shrink-0">
-                          {name.slice(0, 1).toLowerCase()}
-                        </div>
-                      )}
+                      <RankedAvatar
+                        src={avatar}
+                        alt={name}
+                        initial={name.slice(0, 1).toLowerCase()}
+                        rank={listenLeaderboard.rankByUid[uidItem]}
+                        size="sm"
+                      />
                       <div className="min-w-0">
-                        <p className="text-xs font-medium text-[#E8DCE0] truncate">
-                          {handle ? `@${handle}` : name}
-                        </p>
+                        <div className="flex items-center gap-1.5">
+                          <p className="text-xs font-medium text-[#E8DCE0] truncate">
+                            {handle ? `@${handle}` : name}
+                          </p>
+                          {listenLeaderboard.rankByUid[uidItem] && (
+                            <span
+                              className={`text-[10px] font-medium shrink-0 ${LISTEN_RANK_META[listenLeaderboard.rankByUid[uidItem]].textClass}`}
+                            >
+                              {LISTEN_RANK_META[listenLeaderboard.rankByUid[uidItem]].shortLabel}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-[#B4A4C9] truncate">{name}</p>
                       </div>
                     </button>

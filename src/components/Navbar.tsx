@@ -1,13 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, LogOut, Menu, Settings2, Shield, User as UserIcon, X } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { isValidJournalPhotoUrl, type AppView, type PublicProfile } from '../types';
+import {
+  isValidJournalPhotoUrl,
+  type AppView,
+  type ListenRank,
+  type PublicProfile,
+} from '../types';
+import { RankedAvatar } from './RankedAvatar';
 
 interface NavbarProps {
   activeView: AppView;
   onSelectView: (view: AppView) => void;
   user: User | null;
   publicProfile: PublicProfile | null;
+  listenRank?: ListenRank;
   isAdmin: boolean;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -29,6 +36,7 @@ export function Navbar({
   onSelectView,
   user,
   publicProfile,
+  listenRank,
   isAdmin,
   onSignIn,
   onSignOut,
@@ -139,24 +147,22 @@ export function Navbar({
                     : 'bg-white text-[#1C1C1E] border-[#D4D4D8] hover:border-[#1C1C1E]'
                 }`}
               >
-                {avatarSrc ? (
-                  <img
-                    src={avatarSrc}
-                    alt={firstName}
-                    referrerPolicy="no-referrer"
-                    className={`w-5 h-5 rounded-full object-cover ${isDarkFilm ? '' : 'grayscale'}`}
-                  />
-                ) : (
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center font-serif italic text-[11px] ${
-                      isDarkFilm
-                        ? 'bg-[#2A2E2B] text-[#D6A586]'
-                        : 'bg-[#F2F2F3] text-[#1C1C1E]'
-                    }`}
-                  >
-                    {firstName.slice(0, 1).toLowerCase()}
-                  </span>
-                )}
+                <RankedAvatar
+                  src={avatarSrc}
+                  alt={firstName}
+                  initial={firstName.slice(0, 1).toLowerCase()}
+                  rank={listenRank}
+                  size="xs"
+                  unrankedClassName={
+                    avatarSrc
+                      ? `w-5 h-5 ${isDarkFilm ? '' : 'grayscale'}`
+                      : `w-5 h-5 text-[11px] ${
+                          isDarkFilm
+                            ? 'bg-[#2A2E2B] text-[#D6A586]'
+                            : 'bg-[#F2F2F3] text-[#1C1C1E]'
+                        }`
+                  }
+                />
                 <span className="max-w-[96px] truncate">{firstName}</span>
               </button>
               <button

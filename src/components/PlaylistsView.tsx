@@ -41,6 +41,11 @@ interface PlaylistsViewProps {
   onToggleCalendarDay: (dateKey: string) => Promise<void>;
   onToggleHydratedToday: () => Promise<void>;
   onSaveIntentionToday: (intention: string) => Promise<void>;
+  onOpenPlaylistQueue: (meta: {
+    id: string;
+    initialIndex: number;
+    isCustomPlaylist: boolean;
+  }) => void;
 }
 
 export function PlaylistsView({
@@ -62,6 +67,7 @@ export function PlaylistsView({
   onToggleCalendarDay,
   onToggleHydratedToday,
   onSaveIntentionToday,
+  onOpenPlaylistQueue,
 }: PlaylistsViewProps) {
   const todayKey = getTodayDateKey();
   const todayLog = useMemo(
@@ -184,6 +190,14 @@ export function PlaylistsView({
   function handlePlayTrack(track: Subliminal) {
     void onRecordListen(track.id);
     onSelectSubliminal(track);
+  }
+
+  function handleOpenPlaylistQueue(playlistId: string, startIndex = 0) {
+    onOpenPlaylistQueue({ id: playlistId, initialIndex: startIndex, isCustomPlaylist: true });
+  }
+
+  function handleOpenDailyQueue(startIndex = 0) {
+    onOpenPlaylistQueue({ id: '__daily__', initialIndex: startIndex, isCustomPlaylist: false });
   }
 
   if (!isSignedIn) {
@@ -473,20 +487,32 @@ export function PlaylistsView({
         <div className="lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <h2 className="font-serif text-2xl text-[#1C1C1E]">daily check-in</h2>
-            <button
-              type="button"
-              onClick={() => setChoosingDaily((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 text-xs text-[#1C1C1E] underline underline-offset-4 hover:opacity-70 cursor-pointer"
-            >
-              <SlidersHorizontal className="w-3 h-3" />
-              <span>
-                {choosingDaily
-                  ? 'done choosing'
-                  : dailyTracks.length > 0
-                    ? 'edit daily subliminals'
-                    : 'choose daily subliminals'}
-              </span>
-            </button>
+            <div className="flex items-center gap-4">
+              {dailyTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenDailyQueue(0)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>play all</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setChoosingDaily((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 text-xs text-[#1C1C1E] underline underline-offset-4 hover:opacity-70 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>
+                  {choosingDaily
+                    ? 'done choosing'
+                    : dailyTracks.length > 0
+                      ? 'edit daily subliminals'
+                      : 'choose daily subliminals'}
+                </span>
+              </button>
+            </div>
           </div>
 
           {choosingDaily && (
@@ -567,7 +593,7 @@ export function PlaylistsView({
             </div>
           ) : (
             <div className="bg-white border border-[#E8E8EA] divide-y divide-[#F2F2F3]">
-              {dailyTracks.map((track) => {
+              {dailyTracks.map((track, idx) => {
                 const checked = todayLog?.completedIds.includes(track.id) || false;
                 const trackListens = listenCounts[track.id] || 0;
                 return (
@@ -605,7 +631,7 @@ export function PlaylistsView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handlePlayTrack(track)}
+                      onClick={() => handleOpenDailyQueue(idx)}
                       aria-label={`play ${track.title}`}
                       className="p-2 text-[#52525B] hover:text-[#1C1C1E] hover:bg-[#F2F2F3] transition-colors shrink-0 cursor-pointer"
                     >
@@ -760,19 +786,25 @@ export function PlaylistsView({
                       </p>
                     ) : (
                       <div className="divide-y divide-[#F2F2F3] border-t border-[#F2F2F3]">
-                        {tracks.map((track) => {
+                        {tracks.map((track, idx) => {
                           const count = listenCounts[track.id] || 0;
                           return (
                             <div
                               key={`${pl.id}-${track.id}`}
-                              className="py-2.5 flex items-center justify-between gap-3"
+                              className="py-2.5 flex items-center justify-between gap-3 group"
                             >
                               <button
                                 type="button"
-                                onClick={() => handlePlayTrack(track)}
-                                className="text-left text-sm text-[#1C1C1E] hover:opacity-70 transition-opacity truncate flex-1 cursor-pointer"
+                                onClick={() => handleOpenPlaylistQueue(pl.id, idx)}
+                                className="flex items-center gap-2.5 text-left text-sm text-[#1C1C1E] hover:opacity-70 transition-opacity truncate flex-1 min-w-0 cursor-pointer"
                               >
-                                {track.title}
+                                <span className="w-4 shrink-0 flex items-center justify-center">
+                                  <span className="text-[11px] text-[#A1A1AA] tabular-nums group-hover:hidden">
+                                    {idx + 1}
+                                  </span>
+                                  <Play className="w-3 h-3 text-[#1C1C1E] fill-current hidden group-hover:block" />
+                                </span>
+                                <span className="truncate">{track.title}</span>
                               </button>
                               <span className="text-xs text-[#A1A1AA] tabular-nums shrink-0">
                                 {count} {count === 1 ? 'listen' : 'listens'} · {track.durationLabel}
@@ -792,9 +824,21 @@ export function PlaylistsView({
                     )}
                   </div>
 
-                  <p className="text-xs text-[#71717A] tabular-nums pt-2 border-t border-[#F2F2F3]">
-                    {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-                  </p>
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#F2F2F3]">
+                    <p className="text-xs text-[#71717A] tabular-nums">
+                      {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+                    </p>
+                    {tracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenPlaylistQueue(pl.id, 0)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <Play className="w-3 h-3 fill-current" />
+                        <span>play playlist</span>
+                      </button>
+                    )}
+                  </div>
                 </article>
               );
             })}

@@ -15,12 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  computeListenLeaderboard,
   FEED_CATEGORIES,
   FIELD_LIMITS,
   formatReadableDate,
   getPostHashtags,
   getTodayDateKey,
   isValidJournalPhotoUrl,
+  LISTEN_RANK_META,
   SUBLIMINAL_CATEGORIES,
   type CommunityResult,
   type FeedCategory,
@@ -34,6 +36,7 @@ import {
 import { CommunitySearchBar } from './CommunitySearchBar';
 import { FeedPostModal } from './FeedPostModal';
 import { HashtagStory } from './HashtagText';
+import { RankedAvatar } from './RankedAvatar';
 import type { ReportTarget } from './ReportModal';
 
 interface ResultsViewProps {
@@ -347,6 +350,9 @@ export function ResultsView({
         </div>
 
         {tab === 'feed' ? (
+          (() => {
+            const { topThree, rankByUid } = computeListenLeaderboard(profilesByUid);
+            return (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
             <div className="lg:col-span-8 space-y-6">
               {moderationStatus && (
@@ -356,6 +362,51 @@ export function ResultsView({
                   </p>
                   <p className="text-[#C7B6D4]">{moderationStatus.reason}</p>
                 </div>
+              )}
+
+              {/* Mobile Top Listeners strip */}
+              {topThree.length > 0 && (
+                <section
+                  aria-label="top listeners"
+                  className="lg:hidden bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-4 space-y-3"
+                >
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h2 className="font-serif text-lg text-[#E8DCE0]">top listeners</h2>
+                    <span className="text-[11px] text-[#B4A4C9]">most subliminal listens</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {topThree.map((entry) => {
+                      const entryName = entry.profile.displayName || 'listener';
+                      const entryAvatar =
+                        entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
+                          ? entry.profile.avatarUrl
+                          : '';
+                      const meta = LISTEN_RANK_META[entry.rank];
+                      return (
+                        <button
+                          key={entry.uid}
+                          type="button"
+                          onClick={() => onOpenUserProfile(entry.uid)}
+                          className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xs hover:bg-[#2A2E2B]/70 transition-colors cursor-pointer min-w-0"
+                        >
+                          <RankedAvatar
+                            src={entryAvatar}
+                            alt={entryName}
+                            initial={entryName.slice(0, 1).toLowerCase()}
+                            rank={entry.rank}
+                            size="card"
+                          />
+                          <p className="text-[11px] font-medium text-[#E8DCE0] truncate w-full text-center">
+                            {entry.profile.handle ? `@${entry.profile.handle}` : entryName}
+                          </p>
+                          <p className={`text-[10px] tabular-nums ${meta.textClass}`}>
+                            {entry.totalListens} {entry.totalListens === 1 ? 'listen' : 'listens'}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
               )}
 
               {/* Mobile inline rules disclosure */}
@@ -531,23 +582,25 @@ export function ResultsView({
                           onClick={() => onOpenUserProfile(item.ownerId)}
                           className="flex items-center gap-3 text-left group cursor-pointer min-w-0"
                         >
-                          {avatarSrc ? (
-                            <img
-                              src={avatarSrc}
-                              alt={displayName}
-                              referrerPolicy="no-referrer"
-                              className="w-10 h-10 rounded-full object-cover border border-[#6F4B3B]/70 contrast-[0.96] saturate-[0.93] shrink-0"
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-full bg-[#2A2E2B] border border-[#6F4B3B]/60 flex items-center justify-center font-serif italic text-base text-[#D6A586] shrink-0">
-                              {displayName.slice(0, 1).toLowerCase()}
-                            </div>
-                          )}
+                          <RankedAvatar
+                            src={avatarSrc}
+                            alt={displayName}
+                            initial={displayName.slice(0, 1).toLowerCase()}
+                            rank={rankByUid[item.ownerId]}
+                            size="md"
+                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5 text-xs">
                               <span className="font-medium text-[#E8DCE0] group-hover:text-[#D6A586] group-hover:underline underline-offset-4 transition-colors">
                                 {displayName}
                               </span>
+                              {rankByUid[item.ownerId] && (
+                                <span
+                                  className={`text-[10px] font-medium ${LISTEN_RANK_META[rankByUid[item.ownerId]].textClass}`}
+                                >
+                                  {LISTEN_RANK_META[rankByUid[item.ownerId]].shortLabel}
+                                </span>
+                              )}
                               {displayHandle && (
                                 <span className="text-[#C7B6D4]">@{displayHandle}</span>
                               )}
@@ -754,18 +807,13 @@ export function ResultsView({
                                       onClick={() => onOpenUserProfile(comment.ownerId)}
                                       className="shrink-0 cursor-pointer"
                                     >
-                                      {cAvatar ? (
-                                        <img
-                                          src={cAvatar}
-                                          alt={comment.authorName}
-                                          referrerPolicy="no-referrer"
-                                          className="w-7 h-7 rounded-full object-cover border border-[#6F4B3B]/65 contrast-[0.96] saturate-[0.93]"
-                                        />
-                                      ) : (
-                                        <div className="w-7 h-7 rounded-full bg-[#2A2E2B] border border-[#6F4B3B]/60 flex items-center justify-center font-serif italic text-xs text-[#D6A586]">
-                                          {comment.authorName.slice(0, 1).toLowerCase()}
-                                        </div>
-                                      )}
+                                      <RankedAvatar
+                                        src={cAvatar}
+                                        alt={comment.authorName}
+                                        initial={comment.authorName.slice(0, 1).toLowerCase()}
+                                        rank={rankByUid[comment.ownerId]}
+                                        size="sm"
+                                      />
                                     </button>
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center justify-between gap-2">
@@ -775,6 +823,13 @@ export function ResultsView({
                                           className="text-xs text-[#E8DCE0] font-medium hover:text-[#D6A586] hover:underline underline-offset-4 cursor-pointer"
                                         >
                                           {comment.authorName}
+                                          {rankByUid[comment.ownerId] && (
+                                            <span
+                                              className={`text-[10px] font-medium ml-1.5 ${LISTEN_RANK_META[rankByUid[comment.ownerId]].textClass}`}
+                                            >
+                                              {LISTEN_RANK_META[rankByUid[comment.ownerId]].shortLabel}
+                                            </span>
+                                          )}
                                           {comment.authorHandle && (
                                             <span className="text-[#C7B6D4] font-normal ml-1.5">
                                               @{comment.authorHandle}
@@ -843,21 +898,85 @@ export function ResultsView({
             )}
             </div>
 
-            {/* Desktop Feed Rules section */}
-            <aside
-              aria-label="feed rules"
-              className="hidden lg:block lg:col-span-4 bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-6 space-y-5 lg:sticky lg:top-24"
-            >
-              <div className="space-y-1">
-                <p className="text-xs text-[#B4A4C9]">community guidelines</p>
-                <h2 className="font-serif text-2xl text-[#E8DCE0] leading-tight">feed rules</h2>
-                <p className="text-xs text-[#C7B6D4] leading-relaxed">
-                  keep this space calm, genuine, and respectful for every listener.
-                </p>
-              </div>
-              <FeedRulesContent />
-            </aside>
+            {/* Desktop sidebar: Top Listeners leaderboard + Feed Rules */}
+            <div className="hidden lg:block lg:col-span-4 space-y-5 lg:sticky lg:top-24">
+              {topThree.length > 0 && (
+                <section
+                  aria-label="top listeners"
+                  className="bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-6 space-y-4"
+                >
+                  <div className="space-y-1">
+                    <p className="text-xs text-[#B4A4C9]">listen leaderboard</p>
+                    <h2 className="font-serif text-2xl text-[#E8DCE0] leading-tight">
+                      top listeners
+                    </h2>
+                    <p className="text-xs text-[#C7B6D4] leading-relaxed">
+                      gold, silver, and bronze badges for the most subliminal listens.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-[#2A2E2B]">
+                    {topThree.map((entry) => {
+                      const entryName = entry.profile.displayName || 'listener';
+                      const entryAvatar =
+                        entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
+                          ? entry.profile.avatarUrl
+                          : '';
+                      const meta = LISTEN_RANK_META[entry.rank];
+                      return (
+                        <button
+                          key={entry.uid}
+                          type="button"
+                          onClick={() => onOpenUserProfile(entry.uid)}
+                          className="w-full py-3 first:pt-1 last:pb-1 flex items-center gap-3 text-left group cursor-pointer"
+                        >
+                          <RankedAvatar
+                            src={entryAvatar}
+                            alt={entryName}
+                            initial={entryName.slice(0, 1).toLowerCase()}
+                            rank={entry.rank}
+                            size="card"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className={`text-[11px] font-medium ${meta.textClass}`}>
+                              {meta.placeLabel}
+                            </p>
+                            <p className="text-sm font-medium text-[#E8DCE0] group-hover:text-[#D6A586] transition-colors truncate">
+                              {entryName}
+                            </p>
+                            {entry.profile.handle && (
+                              <p className="text-xs text-[#C7B6D4] truncate">
+                                @{entry.profile.handle}
+                              </p>
+                            )}
+                            <p className="text-xs text-[#B4A4C9] tabular-nums pt-0.5">
+                              {entry.totalListens}{' '}
+                              {entry.totalListens === 1 ? 'listen' : 'listens'}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              <aside
+                aria-label="feed rules"
+                className="bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-6 space-y-5"
+              >
+                <div className="space-y-1">
+                  <p className="text-xs text-[#B4A4C9]">community guidelines</p>
+                  <h2 className="font-serif text-2xl text-[#E8DCE0] leading-tight">feed rules</h2>
+                  <p className="text-xs text-[#C7B6D4] leading-relaxed">
+                    keep this space calm, genuine, and respectful for every listener.
+                  </p>
+                </div>
+                <FeedRulesContent />
+              </aside>
+            </div>
           </div>
+            );
+          })()
         ) : !isSignedIn ? (
           <div className="bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-12 max-w-xl mx-auto text-center space-y-4">
             <p className="font-serif italic text-3xl text-[#E8DCE0]">private progress log</p>

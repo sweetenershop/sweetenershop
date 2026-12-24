@@ -369,9 +369,94 @@ export interface PublicProfile {
   avatarUrl: string;
   websiteUrl: string;
   followersCount?: number;
+  totalListens?: number;
   deactivated?: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export type ListenRank = 1 | 2 | 3;
+
+export interface LeaderboardEntry {
+  uid: string;
+  rank: ListenRank;
+  totalListens: number;
+  profile: PublicProfile;
+}
+
+export const LISTEN_RANK_META: Record<
+  ListenRank,
+  { tier: string; shortLabel: string; placeLabel: string; textClass: string }
+> = {
+  1: {
+    tier: 'gold',
+    shortLabel: '1st',
+    placeLabel: '1st place · most listens',
+    textClass: 'text-[#F3CF7A]',
+  },
+  2: {
+    tier: 'silver',
+    shortLabel: '2nd',
+    placeLabel: '2nd place · most listens',
+    textClass: 'text-[#D8DEE6]',
+  },
+  3: {
+    tier: 'bronze',
+    shortLabel: '3rd',
+    placeLabel: '3rd place · most listens',
+    textClass: 'text-[#E0A47A]',
+  },
+};
+
+export function getTotalListens(listenCounts: Record<string, number>): number {
+  let total = 0;
+  for (const val of Object.values(listenCounts)) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      total += Math.floor(val);
+    }
+  }
+  return total;
+}
+
+export function computeListenLeaderboard(profilesByUid: Record<string, PublicProfile>): {
+  topThree: LeaderboardEntry[];
+  rankByUid: Record<string, ListenRank>;
+} {
+  const candidates = Object.entries(profilesByUid)
+    .filter(([, profile]) => {
+      if (!profile || profile.deactivated) return false;
+      const count = typeof profile.totalListens === 'number' ? profile.totalListens : 0;
+      return count > 0;
+    })
+    .map(([uid, profile]) => ({
+      uid,
+      profile,
+      totalListens: Math.floor(profile.totalListens ?? 0),
+      createdMs:
+        profile.createdAt && typeof profile.createdAt.toMillis === 'function'
+          ? profile.createdAt.toMillis()
+          : Number.MAX_SAFE_INTEGER,
+    }))
+    .sort((a, b) => {
+      if (b.totalListens !== a.totalListens) return b.totalListens - a.totalListens;
+      if (a.createdMs !== b.createdMs) return a.createdMs - b.createdMs;
+      return a.uid.localeCompare(b.uid);
+    })
+    .slice(0, 3);
+
+  const topThree: LeaderboardEntry[] = candidates.map((item, idx) => ({
+    uid: item.uid,
+    rank: (idx + 1) as ListenRank,
+    totalListens: item.totalListens,
+    profile: item.profile,
+  }));
+
+  const rankByUid: Record<string, ListenRank> = {};
+  for (const entry of topThree) {
+    rankByUid[entry.uid] = entry.rank;
+  }
+
+  return { topThree, rankByUid };
 }
 
 export interface FollowEdge {
