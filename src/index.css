@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --color-alabaster: #FAFAFA;
+  --color-paper: #FFFFFF;
+  --color-mist: #F2F2F3;
+  --color-fog: #E8E8EA;
+  --color-silver: #D4D4D8;
+  --color-ash: #A1A1AA;
+  --color-slate: #71717A;
+  --color-graphite: #52525B;
+  --color-ink: #1C1C1E;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-alabaster);
+    color: var(--color-ink);
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button, a, input, textarea, select {
+    &:focus-visible {
+      outline: 2px solid #1C1C1E;
+      outline-offset: 2px;
+    }
+  }
+}
+
+.film-surface button:focus-visible,
+.film-surface a:focus-visible,
+.film-surface input:focus-visible,
+.film-surface textarea:focus-visible,
+.film-surface select:focus-visible {
+  outline: 2px solid #D6A586;
+  outline-offset: 2px;
+}
+
+/* Soft-edge 90s / Y2K disposable film vignette & warm flash bloom */
+.film-photo-frame {
+  position: relative;
+  overflow: hidden;
+  background-color: #161210;
+}
+
+.film-photo-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 86% 80% at 50% 48%,
+    rgba(214, 165, 134, 0) 48%,
+    rgba(22, 18, 16, 0.32) 82%,
+    rgba(22, 18, 16, 0.72) 100%
+  );
+}
+
+/* Soft feathered radial mask echoing @sweetenershop YouTube thumbnails */
+.feather-frame {
+  position: relative;
+  overflow: hidden;
+  background-color: #FFFFFF;
+}
+
+.feather-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 78% 72% at 50% 50%,
+    rgba(255, 255, 255, 0) 44%,
+    rgba(255, 255, 255, 0.45) 74%,
+    rgba(255, 255, 255, 0.96) 100%
+  );
+}
+
+.feather-edge-soft {
+  -webkit-mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, black 52%, transparent 100%);
+  mask-image: radial-gradient(ellipse 84% 78% at 50% 50%, black 52%, transparent 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "sweetener",
+  "description": "A serene monochrome subliminal library, custom request shop, manifestation journal, vision board, and glow-up routine studio connected to @sweetenershop on YouTube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

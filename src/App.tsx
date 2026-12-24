@@ -1,0 +1,2653 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  addDoc,
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { AccountDataModal } from './components/AccountDataModal';
+import { CreatorStudioModal } from './components/CreatorStudioModal';
+import { Footer } from './components/Footer';
+import { JournalView } from './components/JournalView';
+import { LibraryView } from './components/LibraryView';
+import { Navbar } from './components/Navbar';
+import { PlaylistsView } from './components/PlaylistsView';
+import { PrivacyView } from './components/PrivacyView';
+import { ProfileView } from './components/ProfileView';
+import { ReportModal, type ReportTarget } from './components/ReportModal';
+import { ResultsView } from './components/ResultsView';
+import { ShopView } from './components/ShopView';
+import { SubliminalDrawer } from './components/SubliminalDrawer';
+import { ToastStack } from './components/Toast';
+import {
+  auth,
+  db,
+  deleteCurrentUser,
+  handleFirestoreError,
+  isVerifiedAdminEmail,
+  OperationType,
+  reauthenticateWithGoogle,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase';
+import { buildAccountExportHtml, buildSubliminalTitleMap } from './lib/exportHtml';
+import { moderateMessageText, type ModerationContext } from './lib/moderation';
+import { INITIAL_SUBLIMINALS, LEGACY_SUBLIMINAL_IDS } from './lib/seedData';
+import {
+  EMPTY_PAYPAL_SETTINGS,
+  formatHandle,
+  getConversationId,
+  isFreePackageTier,
+  isRoutineDayListened,
+  FIELD_LIMITS,
+  getTodayDateKey,
+  MODERATION_REASON_LABELS,
+  normalizeHashtag,
+  type AffirmationPerspective,
+  type AppView,
+  type AudioLayer,
+  type CommunityResult,
+  type Conversation,
+  type CustomRequest,
+  type FeedCategory,
+  type GlowUpLog,
+  type JournalCategory,
+  type JournalEntry,
+  type ModeratedUser,
+  type ModeratedUserStatus,
+  type ModerationReason,
+  type ModerationReport,
+  type ModerationTargetType,
+  type PackageTier,
+  type Playlist,
+  type PrivateProfile,
+  type PublicProfile,
+  type RequestStatus,
+  type ResultComment,
+  type RoutineLog,
+  type ShopPayPalSettings,
+  type Subliminal,
+  type SubliminalCategory,
+  type ToastMessage,
+  type VisionCategory,
+  type VisionItem,
+} from './types';
+
+export default function App() {
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    window.location.pathname === '/privacy' || window.location.hash === '#privacy'
+      ? 'privacy'
+      : 'results',
+  );
+  const handleSelectView = useCallback((view: AppView) => {
+    setActiveView(view);
+    const nextPath = view === 'privacy' ? '/privacy' : '/';
+    if (window.location.pathname !== nextPath) {
+      window.history.replaceState(null, '', nextPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [cloudSubliminals, setCloudSubliminals] = useState<Subliminal[]>([]);
+  const [youtubeUploads, setYoutubeUploads] = useState<Subliminal[]>([]);
+  const [youtubeSyncing, setYoutubeSyncing] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const autoSyncedYoutubeIdsRef = useRef<Set<string>>(new Set());
+
+  const [selectedSubliminal, setSelectedSubliminal] = useState<Subliminal | null>(null);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioEditTarget, setStudioEditTarget] = useState<Subliminal | null>(null);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+
+  const [requests, setRequests] = useState<CustomRequest[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [routineLogs, setRoutineLogs] = useState<RoutineLog[]>([]);
+  const [dailySubliminalIds, setDailySubliminalIds] = useState<string[]>([]);
+  const [listenCounts, setListenCounts] = useState<Record<string, number>>({});
+  const [hasProfileDoc, setHasProfileDoc] = useState(false);
+  const [sessionPlayedIds, setSessionPlayedIds] = useState<Set<string>>(() => new Set());
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [visionItems, setVisionItems] = useState<VisionItem[]>([]);
+  const [glowUpLogs, setGlowUpLogs] = useState<GlowUpLog[]>([]);
+  const [communityResults, setCommunityResults] = useState<CommunityResult[]>([]);
+  const [adminAllResults, setAdminAllResults] = useState<CommunityResult[]>([]);
+  const [profilesByUid, setProfilesByUid] = useState<Record<string, PublicProfile>>({});
+  const [viewedProfileUid, setViewedProfileUid] = useState<string | null>(null);
+  const [activeFeedHashtag, setActiveFeedHashtag] = useState<string | null>(null);
+  const [activeFeedSearch, setActiveFeedSearch] = useState<string | null>(null);
+  const [feedTab, setFeedTab] = useState<'feed' | 'personal'>('feed');
+  const [followingIds, setFollowingIds] = useState<Set<string>>(() => new Set());
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [likedResultIds, setLikedResultIds] = useState<Set<string>>(() => new Set());
+  const [commentsByResultId, setCommentsByResultId] = useState<Record<string, ResultComment[]>>({});
+  const [loadingCommentsIds, setLoadingCommentsIds] = useState<Set<string>>(() => new Set());
+  const [paypalSettings, setPaypalSettings] = useState<ShopPayPalSettings>(EMPTY_PAYPAL_SETTINGS);
+  const [myModerationStatus, setMyModerationStatus] = useState<ModeratedUser | null>(null);
+  const [moderationReports, setModerationReports] = useState<ModerationReport[]>([]);
+  const [moderatedUsers, setModeratedUsers] = useState<ModeratedUser[]>([]);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const isAdmin = useMemo(() => isVerifiedAdminEmail(user), [user]);
+  const baseSubliminals = cloudSubliminals.length > 0 ? cloudSubliminals : INITIAL_SUBLIMINALS;
+  const subliminals = useMemo(() => {
+    const existingYoutubeIds = new Set(
+      baseSubliminals.map((item) => item.youtubeId).filter(Boolean),
+    );
+    const existingIds = new Set(baseSubliminals.map((item) => item.id));
+    const freshFromYouTube = youtubeUploads.filter(
+      (yt) => yt.youtubeId && !existingYoutubeIds.has(yt.youtubeId) && !existingIds.has(yt.id),
+    );
+    return [...freshFromYouTube, ...baseSubliminals];
+  }, [baseSubliminals, youtubeUploads]);
+
+  const unsyncedYouTubeUploads = useMemo(() => {
+    const cloudYtIds = new Set(cloudSubliminals.map((item) => item.youtubeId).filter(Boolean));
+    return youtubeUploads.filter((yt) => yt.youtubeId && !cloudYtIds.has(yt.youtubeId));
+  }, [cloudSubliminals, youtubeUploads]);
+
+  const cloudSubliminalIds = useMemo(
+    () => new Set(cloudSubliminals.map((item) => item.id)),
+    [cloudSubliminals],
+  );
+
+  const todayKey = getTodayDateKey();
+  const completedTodayIds = useMemo(
+    () => routineLogs.find((log) => log.dateKey === todayKey)?.completedIds || [],
+    [routineLogs, todayKey],
+  );
+
+  const pushToast = useCallback((text: string, tone: 'default' | 'error' = 'default') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, text, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 3200);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  // Load public PayPal checkout settings once on boot
+  useEffect(() => {
+    void (async () => {
+      try {
+        const snap = await getDoc(doc(db, 'shopSettings', 'paypal'));
+        if (snap.exists()) {
+          const data = snap.data() as Partial<ShopPayPalSettings>;
+          const storedMe = (data.paypalMeUrl || '').trim();
+          const resolvedMe =
+            !storedMe || storedMe.toLowerCase() === 'https://paypal.me/babydollverse'
+              ? EMPTY_PAYPAL_SETTINGS.paypalMeUrl
+              : storedMe;
+          setPaypalSettings({
+            paypalMeUrl: resolvedMe,
+            singleFocusUrl: data.singleFocusUrl || '',
+            whisperedSoloUrl: data.whisperedSoloUrl || '',
+            deluxeBundleUrl: data.deluxeBundleUrl || '',
+          });
+        }
+      } catch {
+        // Non-blocking: shop stays usable even if settings have not been saved yet.
+      }
+    })();
+  }, []);
+
+  // Auth listener & private profile initialization
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+
+      if (currentUser && currentUser.emailVerified) {
+        const profilePath = `users/${currentUser.uid}/privateProfile`;
+        const profileRef = doc(db, profilePath, 'info');
+        getDoc(profileRef)
+          .then((snap) => {
+            if (!snap.exists()) {
+              return setDoc(profileRef, {
+                ownerId: currentUser.uid,
+                displayName: (currentUser.displayName || 'sweetener listener').slice(
+                  0,
+                  FIELD_LIMITS.displayName,
+                ),
+                email: (currentUser.email || '').slice(0, 160),
+                dailyGoalMinutes: 20,
+                reminderNote: '',
+                dailySubliminalIds: [],
+                listenCounts: {},
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            return undefined;
+          })
+          .catch((error) => {
+            console.error('Could not initialize private profile:', error);
+          });
+
+        const publicProfileRef = doc(db, 'publicProfiles', currentUser.uid);
+        getDoc(publicProfileRef)
+          .then((snap) => {
+            if (!snap.exists()) {
+              const displayName = (currentUser.displayName || 'sweetener listener').slice(0, 60);
+              const handle = formatHandle(
+                currentUser.displayName || currentUser.email?.split('@')[0] || 'sweetener',
+                currentUser.uid,
+              );
+              return setDoc(publicProfileRef, {
+                ownerId: currentUser.uid,
+                handle,
+                displayName,
+                bio: '',
+                avatarUrl: '',
+                websiteUrl: '',
+                followersCount: 0,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            return undefined;
+          })
+          .catch((error) => {
+            console.error('Could not initialize public profile:', error);
+          });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Public subliminal catalog (one-time load, refreshed after studio mutations)
+  const loadPublicCatalog = useCallback(async () => {
+    const path = 'subliminals';
+    try {
+      const snap = await getDocs(query(collection(db, path), limit(50)));
+      const items: Subliminal[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<Subliminal, 'id'>),
+      }));
+      setCloudSubliminals(items);
+    } catch (error) {
+      console.error('Failed to read subliminals catalog:', error);
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
+
+  // Public approved community results & public profiles
+  const loadPublicProfiles = useCallback(async () => {
+    try {
+      const snap = await getDocs(query(collection(db, 'publicProfiles'), limit(100)));
+      const map: Record<string, PublicProfile> = {};
+      snap.docs.forEach((d) => {
+        map[d.id] = d.data() as PublicProfile;
+      });
+      setProfilesByUid(map);
+    } catch (error) {
+      console.error('Failed to load public profiles:', error);
+    }
+  }, []);
+
+  const loadPublicResults = useCallback(async () => {
+    const path = 'communityResults';
+    try {
+      const snap = await getDocs(
+        query(collection(db, path), where('approved', '==', true), limit(50)),
+      );
+      const items: CommunityResult[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<CommunityResult, 'id'>),
+      }));
+      items.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+      setCommunityResults(items);
+    } catch (error) {
+      console.error('Failed to load community results:', error);
+    }
+  }, []);
+
+  const loadYouTubeUploads = useCallback(async (forceRefresh = false): Promise<Subliminal[]> => {
+    try {
+      const resp = await fetch(`/api/youtube/uploads${forceRefresh ? '?refresh=1' : ''}`);
+      if (!resp.ok) return [];
+      const data = (await resp.json()) as { items?: Subliminal[] };
+      const items = Array.isArray(data.items) ? data.items : [];
+      setYoutubeUploads(items);
+      return items;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPublicCatalog();
+    void loadYouTubeUploads(false);
+    void loadPublicResults();
+    void loadPublicProfiles();
+  }, [loadPublicCatalog, loadYouTubeUploads, loadPublicResults, loadPublicProfiles]);
+
+  // Authenticated real-time user data listeners (strictly gated on authReady + uid)
+  const uid = user?.uid || null;
+  const verified = user?.emailVerified === true;
+  const currentPublicProfile = uid ? profilesByUid[uid] || null : null;
+
+  useEffect(() => {
+    if (!authReady || !uid || !verified || communityResults.length === 0) {
+      setLikedResultIds(new Set());
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const checks = await Promise.all(
+          communityResults.map(async (item) => {
+            const snap = await getDoc(doc(db, 'communityResults', item.id, 'likes', uid));
+            return snap.exists() ? item.id : null;
+          }),
+        );
+        if (!cancelled) {
+          setLikedResultIds(new Set(checks.filter((id): id is string => Boolean(id))));
+        }
+      } catch {
+        // Non-blocking like state hydration
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, verified, communityResults]);
+
+  useEffect(() => {
+    if (!authReady || !uid || !verified) {
+      setRequests([]);
+      setPlaylists([]);
+      setRoutineLogs([]);
+      setDailySubliminalIds([]);
+      setListenCounts({});
+      setHasProfileDoc(false);
+      setJournalEntries([]);
+      setVisionItems([]);
+      setGlowUpLogs([]);
+      setAdminAllResults([]);
+      setFollowingIds(new Set());
+      setConversations([]);
+      setMyModerationStatus(null);
+      setModerationReports([]);
+      setModeratedUsers([]);
+      return;
+    }
+
+    const unsubscribers: (() => void)[] = [];
+
+    // Ensure verified signed-in user has a starter public profile so DMs, follows, and search work cleanly
+    let cancelledProfileBoot = false;
+    void (async () => {
+      try {
+        const ref = doc(db, 'publicProfiles', uid);
+        const snap = await getDoc(ref);
+        if (!snap.exists() && !cancelledProfileBoot) {
+          const displayName = (user?.displayName || 'sweetener listener').slice(0, 60);
+          const handle = formatHandle(displayName, uid);
+          await setDoc(ref, {
+            ownerId: uid,
+            handle,
+            displayName,
+            bio: '',
+            avatarUrl: '',
+            websiteUrl: '',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          const nowTs = Timestamp.now();
+          setProfilesByUid((prev) => ({
+            ...prev,
+            [uid]: {
+              ownerId: uid,
+              handle,
+              displayName,
+              bio: '',
+              avatarUrl: '',
+              websiteUrl: '',
+              createdAt: nowTs,
+              updatedAt: nowTs,
+            },
+          }));
+        } else if (snap.exists() && !cancelledProfileBoot) {
+          setProfilesByUid((prev) => ({
+            ...prev,
+            [uid]: snap.data() as PublicProfile,
+          }));
+        }
+      } catch (err) {
+        console.error('Failed to ensure public profile:', err);
+      }
+    })();
+
+    // Current user moderation restriction status (if suspended/removed)
+    unsubscribers.push(
+      onSnapshot(
+        doc(db, 'moderatedUsers', uid),
+        (snap) => {
+          setMyModerationStatus(snap.exists() ? (snap.data() as ModeratedUser) : null);
+        },
+        (error) => {
+          console.error('Failed to read moderation status:', error);
+        },
+      ),
+    );
+
+    // Following relationships for current user
+    const followingPath = `publicProfiles/${uid}/following`;
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, followingPath), limit(100)),
+        (snap) => {
+          setFollowingIds(new Set(snap.docs.map((d) => d.id)));
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, followingPath),
+      ),
+    );
+
+    // Direct message conversations for current user
+    unsubscribers.push(
+      onSnapshot(
+        query(
+          collection(db, 'conversations'),
+          where('participantIds', 'array-contains', uid),
+          limit(30),
+        ),
+        (snap) => {
+          const items: Conversation[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Conversation, 'id'>),
+          }));
+          items.sort(
+            (a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0),
+          );
+          setConversations(items);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, 'conversations'),
+      ),
+    );
+
+    // Private profile preferences (daily routine list + listen counts)
+    const profileDocPath = `users/${uid}/privateProfile/info`;
+    unsubscribers.push(
+      onSnapshot(
+        doc(db, 'users', uid, 'privateProfile', 'info'),
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data() as Partial<PrivateProfile>;
+            setHasProfileDoc(true);
+            setDailySubliminalIds(
+              Array.isArray(data.dailySubliminalIds) ? data.dailySubliminalIds : [],
+            );
+            setListenCounts(
+              data.listenCounts && typeof data.listenCounts === 'object' ? data.listenCounts : {},
+            );
+          } else {
+            setHasProfileDoc(false);
+            setDailySubliminalIds([]);
+            setListenCounts({});
+          }
+        },
+        (error) => handleFirestoreError(error, OperationType.GET, profileDocPath),
+      ),
+    );
+
+    // Custom requests (scoped to owner unless admin)
+    setRequestsLoading(true);
+    const reqQuery = isAdmin
+      ? query(collection(db, 'customRequests'), limit(50))
+      : query(collection(db, 'customRequests'), where('ownerId', '==', uid), limit(50));
+    unsubscribers.push(
+      onSnapshot(
+        reqQuery,
+        (snap) => {
+          const items: CustomRequest[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<CustomRequest, 'id'>),
+          }));
+          items.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+          setRequests(items);
+          setRequestsLoading(false);
+        },
+        (error) => {
+          setRequestsLoading(false);
+          handleFirestoreError(error, OperationType.LIST, 'customRequests');
+        },
+      ),
+    );
+
+    // Playlists
+    const playlistsPath = `users/${uid}/playlists`;
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, playlistsPath), where('ownerId', '==', uid), limit(30)),
+        (snap) => {
+          const items: Playlist[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Playlist, 'id'>),
+          }));
+          setPlaylists(items);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, playlistsPath),
+      ),
+    );
+
+    // Routine logs
+    const routinePath = `users/${uid}/routineLogs`;
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, routinePath), where('ownerId', '==', uid), limit(120)),
+        (snap) => {
+          const items: RoutineLog[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<RoutineLog, 'id'>),
+          }));
+          setRoutineLogs(items);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, routinePath),
+      ),
+    );
+
+    // Journal entries
+    const journalPath = `users/${uid}/journalEntries`;
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, journalPath), where('ownerId', '==', uid), limit(50)),
+        (snap) => {
+          const items: JournalEntry[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<JournalEntry, 'id'>),
+          }));
+          items.sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+          setJournalEntries(items);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, journalPath),
+      ),
+    );
+
+    // Vision items
+    const visionPath = `users/${uid}/visionItems`;
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, visionPath), where('ownerId', '==', uid), limit(40)),
+        (snap) => {
+          const items: VisionItem[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<VisionItem, 'id'>),
+          }));
+          setVisionItems(items);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, visionPath),
+      ),
+    );
+
+    // Glow-up logs
+    const glowPath = `users/${uid}/glowUpLogs`;
+    unsubscribers.push(
+      onSnapshot(
+        query(collection(db, glowPath), where('ownerId', '==', uid), limit(50)),
+        (snap) => {
+          const items: GlowUpLog[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<GlowUpLog, 'id'>),
+          }));
+          items.sort((a, b) => b.entryDate.localeCompare(a.entryDate));
+          setGlowUpLogs(items);
+        },
+        (error) => handleFirestoreError(error, OperationType.LIST, glowPath),
+      ),
+    );
+
+    // Admin view of all community results, reports, and restricted users
+    if (isAdmin) {
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'communityResults'), limit(50)),
+          (snap) => {
+            const items: CommunityResult[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<CommunityResult, 'id'>),
+            }));
+            setAdminAllResults(items);
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'communityResults'),
+        ),
+      );
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'moderationReports'), limit(60)),
+          (snap) => {
+            const items: ModerationReport[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<ModerationReport, 'id'>),
+            }));
+            items.sort((a, b) => (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0));
+            setModerationReports(items);
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'moderationReports'),
+        ),
+      );
+      unsubscribers.push(
+        onSnapshot(
+          query(collection(db, 'moderatedUsers'), limit(60)),
+          (snap) => {
+            const items: ModeratedUser[] = snap.docs.map((d) => ({
+              ...(d.data() as ModeratedUser),
+              ownerId: d.id,
+            }));
+            items.sort((a, b) => (b.updatedAt?.toMillis() || 0) - (a.updatedAt?.toMillis() || 0));
+            setModeratedUsers(items);
+          },
+          (error) => handleFirestoreError(error, OperationType.LIST, 'moderatedUsers'),
+        ),
+      );
+    }
+
+    return () => {
+      cancelledProfileBoot = true;
+      unsubscribers.forEach((unsub) => unsub());
+    };
+  }, [authReady, uid, verified, isAdmin]);
+
+  // Auth actions
+  async function handleSignIn() {
+    try {
+      await signInWithGoogle();
+      pushToast('signed in — your sanctuary is synced.');
+    } catch {
+      pushToast('sign-in was cancelled or blocked. please try again.', 'error');
+    }
+  }
+
+  async function handleSignOut() {
+    try {
+      await signOutUser();
+      setStudioOpen(false);
+      setAccountModalOpen(false);
+      pushToast('signed out safely.');
+    } catch {
+      pushToast('could not sign out. please try again.', 'error');
+    }
+  }
+
+  async function handleDownloadUserData() {
+    if (!uid || !user) return;
+    try {
+      const [
+        privateSnap,
+        publicSnap,
+        playlistsSnap,
+        routineSnap,
+        journalSnap,
+        visionSnap,
+        glowSnap,
+        resultsSnap,
+        requestsSnap,
+        followersSnap,
+        followingSnap,
+      ] = await Promise.all([
+        getDoc(doc(db, 'users', uid, 'privateProfile', 'info')),
+        getDoc(doc(db, 'publicProfiles', uid)),
+        getDocs(query(collection(db, `users/${uid}/playlists`), where('ownerId', '==', uid), limit(100))),
+        getDocs(query(collection(db, `users/${uid}/routineLogs`), where('ownerId', '==', uid), limit(400))),
+        getDocs(query(collection(db, `users/${uid}/journalEntries`), where('ownerId', '==', uid), limit(200))),
+        getDocs(query(collection(db, `users/${uid}/visionItems`), where('ownerId', '==', uid), limit(200))),
+        getDocs(query(collection(db, `users/${uid}/glowUpLogs`), where('ownerId', '==', uid), limit(200))),
+        getDocs(query(collection(db, 'communityResults'), where('ownerId', '==', uid), limit(200))),
+        getDocs(query(collection(db, 'customRequests'), where('ownerId', '==', uid), limit(200))),
+        getDocs(query(collection(db, `publicProfiles/${uid}/followers`), limit(200))),
+        getDocs(query(collection(db, `publicProfiles/${uid}/following`), limit(200))),
+      ]);
+
+      const htmlContent = buildAccountExportHtml({
+        exportedAt: new Date().toISOString(),
+        account: {
+          uid,
+          email: user.email || '',
+          displayName: user.displayName || '',
+          createdAt: user.metadata?.creationTime || null,
+        },
+        publicProfile: publicSnap.exists() ? (publicSnap.data() as PublicProfile) : null,
+        privateProfile: privateSnap.exists() ? (privateSnap.data() as Partial<PrivateProfile>) : null,
+        playlists: playlistsSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Playlist, 'id'>),
+        })),
+        routineLogs: routineSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<RoutineLog, 'id'>),
+        })),
+        journalEntries: journalSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<JournalEntry, 'id'>),
+        })),
+        visionItems: visionSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<VisionItem, 'id'>),
+        })),
+        glowUpLogs: glowSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<GlowUpLog, 'id'>),
+        })),
+        communityResults: resultsSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<CommunityResult, 'id'>),
+        })),
+        customRequests: requestsSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<CustomRequest, 'id'>),
+        })),
+        followers: followersSnap.docs.map((d) => d.id),
+        following: followingSnap.docs.map((d) => d.id),
+        subliminalTitlesById: buildSubliminalTitleMap(subliminals),
+      });
+
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `sweetener-account-backup-${todayKey}.html`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      pushToast('account archive downloaded as html.');
+    } catch (error) {
+      console.error('Failed to export account data:', error);
+      throw new Error('could not export all account data right now.');
+    }
+  }
+
+  async function handleDeactivateAccount() {
+    if (!uid || !verified) return;
+    const path = `publicProfiles/${uid}`;
+    const ref = doc(db, 'publicProfiles', uid);
+    try {
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        const displayName = (user?.displayName || 'sweetener listener').slice(0, 60);
+        const handle = formatHandle(displayName, uid);
+        await setDoc(ref, {
+          ownerId: uid,
+          handle,
+          displayName,
+          bio: '',
+          avatarUrl: '',
+          websiteUrl: '',
+          followersCount: 0,
+          deactivated: false,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await updateDoc(ref, {
+        deactivated: true,
+        updatedAt: serverTimestamp(),
+      });
+      setProfilesByUid((prev) => {
+        const existing = prev[uid];
+        if (!existing) return prev;
+        return { ...prev, [uid]: { ...existing, deactivated: true } };
+      });
+      await signOutUser();
+      setAccountModalOpen(false);
+      setStudioOpen(false);
+      handleSelectView('results');
+      pushToast('account paused — sign back in anytime to reactivate.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async function handleReactivateAccount() {
+    if (!uid || !verified) return;
+    const path = `publicProfiles/${uid}`;
+    const ref = doc(db, 'publicProfiles', uid);
+    try {
+      await updateDoc(ref, {
+        deactivated: false,
+        updatedAt: serverTimestamp(),
+      });
+      setProfilesByUid((prev) => {
+        const existing = prev[uid];
+        if (!existing) return prev;
+        return { ...prev, [uid]: { ...existing, deactivated: false } };
+      });
+      pushToast('welcome back — your account is active again.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async function handleDeleteAccountPermanently() {
+    if (!uid || !user) return;
+    const lastSignInMs = user.metadata?.lastSignInTime
+      ? Date.parse(user.metadata.lastSignInTime)
+      : 0;
+    if (!lastSignInMs || Date.now() - lastSignInMs > 4 * 60 * 1000) {
+      await reauthenticateWithGoogle();
+    }
+
+    const [
+      playlistsSnap,
+      routineSnap,
+      journalSnap,
+      visionSnap,
+      glowSnap,
+      resultsSnap,
+      requestsSnap,
+      followingSnap,
+    ] = await Promise.all([
+      getDocs(query(collection(db, `users/${uid}/playlists`), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, `users/${uid}/routineLogs`), where('ownerId', '==', uid), limit(400))),
+      getDocs(query(collection(db, `users/${uid}/journalEntries`), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, `users/${uid}/visionItems`), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, `users/${uid}/glowUpLogs`), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, 'communityResults'), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, 'customRequests'), where('ownerId', '==', uid), limit(200))),
+      getDocs(query(collection(db, `publicProfiles/${uid}/following`), limit(200))),
+    ]);
+
+    // Unfollow active connections atomically so follower counters remain synchronized
+    for (const edgeDoc of followingSnap.docs) {
+      const targetUid = edgeDoc.id;
+      try {
+        const targetRef = doc(db, 'publicProfiles', targetUid);
+        const targetSnap = await getDoc(targetRef);
+        const edgeBatch = writeBatch(db);
+        if (targetSnap.exists()) {
+          const currentCount = Number(targetSnap.data()?.followersCount ?? 0);
+          edgeBatch.delete(doc(db, 'publicProfiles', targetUid, 'followers', uid));
+          edgeBatch.update(targetRef, { followersCount: Math.max(0, currentCount - 1) });
+        }
+        edgeBatch.delete(doc(db, 'publicProfiles', uid, 'following', targetUid));
+        await edgeBatch.commit();
+      } catch {
+        // Non-blocking if target account was already removed
+      }
+    }
+
+    const deletableRefs = [
+      doc(db, 'users', uid, 'privateProfile', 'info'),
+      ...playlistsSnap.docs.map((d) => d.ref),
+      ...routineSnap.docs.map((d) => d.ref),
+      ...journalSnap.docs.map((d) => d.ref),
+      ...visionSnap.docs.map((d) => d.ref),
+      ...glowSnap.docs.map((d) => d.ref),
+      ...resultsSnap.docs.map((d) => d.ref),
+      ...requestsSnap.docs
+        .filter((d) => {
+          const status = (d.data() as Partial<CustomRequest>).status;
+          return status === 'pending' || status === 'cancelled';
+        })
+        .map((d) => d.ref),
+      doc(db, 'publicProfiles', uid),
+    ];
+
+    for (let i = 0; i < deletableRefs.length; i += 400) {
+      const chunk = deletableRefs.slice(i, i + 400);
+      const batch = writeBatch(db);
+      chunk.forEach((refItem) => batch.delete(refItem));
+      await batch.commit();
+    }
+
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+
+    try {
+      await deleteCurrentUser();
+    } catch (authErr) {
+      const code = (authErr as { code?: string })?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        await reauthenticateWithGoogle();
+        await deleteCurrentUser();
+      } else {
+        throw authErr;
+      }
+    }
+
+    setCommunityResults((prev) => prev.filter((item) => item.ownerId !== uid));
+    setProfilesByUid((prev) => {
+      const next = { ...prev };
+      delete next[uid];
+      return next;
+    });
+    setViewedProfileUid(null);
+    setAccountModalOpen(false);
+    setStudioOpen(false);
+    handleSelectView('library');
+    pushToast('your account and personal data have been permanently deleted.');
+  }
+
+  // Routine helpers
+  async function upsertRoutineDay(
+    dateKey: string,
+    updater: (existing: RoutineLog | undefined) => {
+      completedIds: string[];
+      hydrated: boolean;
+      listened: boolean;
+      intention: string;
+    },
+  ) {
+    if (!uid) return;
+    const path = `users/${uid}/routineLogs`;
+    const ref = doc(db, path, dateKey);
+    const existing = routineLogs.find((log) => log.dateKey === dateKey);
+    const next = updater(existing);
+    try {
+      if (existing) {
+        await updateDoc(ref, {
+          completedIds: next.completedIds.slice(0, FIELD_LIMITS.maxPlaylistTracks),
+          hydrated: next.hydrated,
+          listened: next.listened,
+          intention: next.intention.slice(0, FIELD_LIMITS.intention),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ownerId: uid,
+          dateKey,
+          completedIds: next.completedIds.slice(0, FIELD_LIMITS.maxPlaylistTracks),
+          hydrated: next.hydrated,
+          listened: next.listened,
+          intention: next.intention.slice(0, FIELD_LIMITS.intention),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `${path}/${dateKey}`);
+    }
+  }
+
+  async function upsertPrivateProfileFields(fields: {
+    dailySubliminalIds?: string[];
+    listenCounts?: Record<string, number>;
+  }) {
+    if (!uid || !user) return;
+    const path = `users/${uid}/privateProfile/info`;
+    const ref = doc(db, 'users', uid, 'privateProfile', 'info');
+    try {
+      if (hasProfileDoc) {
+        await updateDoc(ref, {
+          ...fields,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ownerId: uid,
+          displayName: (user.displayName || 'sweetener listener').slice(0, FIELD_LIMITS.displayName),
+          email: (user.email || '').slice(0, 160),
+          dailyGoalMinutes: 20,
+          reminderNote: '',
+          dailySubliminalIds: fields.dailySubliminalIds || [],
+          listenCounts: fields.listenCounts || {},
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async function handleToggleDailySubliminal(subliminalId: string) {
+    const exists = dailySubliminalIds.includes(subliminalId);
+    const nextIds = exists
+      ? dailySubliminalIds.filter((id) => id !== subliminalId)
+      : [...dailySubliminalIds, subliminalId].slice(0, FIELD_LIMITS.maxPlaylistTracks);
+    await upsertPrivateProfileFields({ dailySubliminalIds: nextIds });
+  }
+
+  async function handleSetDailySubliminals(nextIds: string[]) {
+    await upsertPrivateProfileFields({
+      dailySubliminalIds: nextIds.slice(0, FIELD_LIMITS.maxPlaylistTracks),
+    });
+  }
+
+  async function handleRecordListen(subliminalId: string) {
+    if (!uid) return;
+    setSessionPlayedIds((prev) => {
+      const next = new Set(prev);
+      next.add(subliminalId);
+      return next;
+    });
+    const current = typeof listenCounts[subliminalId] === 'number' ? listenCounts[subliminalId] : 0;
+    const nextCounts: Record<string, number> = {
+      ...listenCounts,
+      [subliminalId]: current + 1,
+    };
+    if (Object.keys(nextCounts).length <= 100) {
+      await upsertPrivateProfileFields({ listenCounts: nextCounts });
+    }
+    const todayLog = routineLogs.find((log) => log.dateKey === todayKey);
+    if (!todayLog || !isRoutineDayListened(todayLog)) {
+      await upsertRoutineDay(todayKey, (existing) => ({
+        completedIds: existing?.completedIds || [],
+        hydrated: existing?.hydrated || false,
+        listened: true,
+        intention: existing?.intention || '',
+      }));
+    }
+  }
+
+  async function handleToggleCompletedToday(subliminalId: string) {
+    const existing = routineLogs.find((log) => log.dateKey === todayKey);
+    const alreadyChecked = existing?.completedIds.includes(subliminalId) || false;
+    await upsertRoutineDay(todayKey, (prev) => {
+      const current = prev?.completedIds || [];
+      const exists = current.includes(subliminalId);
+      const completedIds = exists
+        ? current.filter((id) => id !== subliminalId)
+        : [...current, subliminalId];
+      return {
+        completedIds,
+        hydrated: prev?.hydrated || false,
+        listened: completedIds.length > 0,
+        intention: prev?.intention || '',
+      };
+    });
+    if (!alreadyChecked && !sessionPlayedIds.has(subliminalId)) {
+      await handleRecordListen(subliminalId);
+    }
+    pushToast('daily check-in updated.');
+  }
+
+  async function handleToggleCalendarDay(dateKey: string) {
+    if (!uid || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey) || dateKey > todayKey) return;
+    const existing = routineLogs.find((log) => log.dateKey === dateKey);
+    const wasListened = existing ? isRoutineDayListened(existing) : false;
+    await upsertRoutineDay(dateKey, (prev) => ({
+      completedIds: prev?.completedIds || [],
+      hydrated: prev?.hydrated || false,
+      listened: !wasListened,
+      intention: prev?.intention || '',
+    }));
+    pushToast(!wasListened ? 'listening day crossed off.' : 'day unmarked.');
+  }
+
+  async function handleToggleHydratedToday() {
+    await upsertRoutineDay(todayKey, (existing) => ({
+      completedIds: existing?.completedIds || [],
+      hydrated: !(existing?.hydrated || false),
+      listened: existing ? isRoutineDayListened(existing) : false,
+      intention: existing?.intention || '',
+    }));
+    pushToast('hydration logged.');
+  }
+
+  async function handleSaveIntentionToday(intention: string) {
+    await upsertRoutineDay(todayKey, (existing) => ({
+      completedIds: existing?.completedIds || [],
+      hydrated: existing?.hydrated || false,
+      listened: existing ? isRoutineDayListened(existing) : false,
+      intention,
+    }));
+    pushToast('today’s intention saved.');
+  }
+
+  // Playlist actions
+  async function handleCreatePlaylist(name: string, description: string, initialId?: string) {
+    if (!uid) return;
+    const path = `users/${uid}/playlists`;
+    try {
+      await addDoc(collection(db, path), {
+        ownerId: uid,
+        name: name.slice(0, FIELD_LIMITS.playlistName),
+        description: description.slice(0, FIELD_LIMITS.playlistDescription),
+        subliminalIds: initialId ? [initialId] : [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast(`playlist “${name}” created.`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  async function handleDeletePlaylist(playlistId: string) {
+    if (!uid) return;
+    const path = `users/${uid}/playlists/${playlistId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'playlists', playlistId));
+      pushToast('playlist removed.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleToggleTrackInPlaylist(playlistId: string, subliminalId: string) {
+    if (!uid) return;
+    const pl = playlists.find((item) => item.id === playlistId);
+    if (!pl) return;
+    const exists = pl.subliminalIds.includes(subliminalId);
+    const nextIds = exists
+      ? pl.subliminalIds.filter((id) => id !== subliminalId)
+      : [...pl.subliminalIds, subliminalId].slice(0, FIELD_LIMITS.maxPlaylistTracks);
+    const path = `users/${uid}/playlists/${playlistId}`;
+    try {
+      await updateDoc(doc(db, 'users', uid, 'playlists', playlistId), {
+        subliminalIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast(exists ? 'removed from playlist.' : `saved to “${pl.name}”.`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  // Shop / Custom Requests actions
+  async function handleCreateRequest(payload: {
+    displayName: string;
+    topic: string;
+    packageTier: PackageTier;
+    priceUsd: number;
+    audioLayer: AudioLayer;
+    perspective: AffirmationPerspective;
+    details: string;
+  }): Promise<string | null> {
+    if (!uid) return null;
+    const path = 'customRequests';
+    try {
+      const ref = await addDoc(collection(db, path), {
+        ownerId: uid,
+        displayName: payload.displayName,
+        topic: payload.topic,
+        packageTier: payload.packageTier,
+        priceUsd: payload.priceUsd,
+        audioLayer: payload.audioLayer.trim().slice(0, FIELD_LIMITS.audioLayer) || 'brown noise',
+        perspective: payload.perspective,
+        details: payload.details,
+        status: 'pending',
+        creatorNote: '',
+        deliveryUrl: '',
+        paymentReference: '',
+        paymentVerified: false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast(
+        isFreePackageTier(payload.packageTier)
+          ? 'topic request submitted for youtube.'
+          : 'request saved — complete payment on paypal below.',
+      );
+      return ref.id;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+      return null;
+    }
+  }
+
+  async function handleSavePaymentReference(requestId: string, paymentReference: string) {
+    const path = `customRequests/${requestId}`;
+    try {
+      await updateDoc(doc(db, 'customRequests', requestId), {
+        paymentReference: paymentReference.trim().slice(0, FIELD_LIMITS.paymentReference),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('payment note saved.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleUpdateRequestOwner(
+    requestId: string,
+    payload: {
+      topic: string;
+      audioLayer: AudioLayer;
+      perspective: AffirmationPerspective;
+      details: string;
+    },
+  ) {
+    const path = `customRequests/${requestId}`;
+    try {
+      await updateDoc(doc(db, 'customRequests', requestId), {
+        topic: payload.topic,
+        audioLayer: payload.audioLayer.trim().slice(0, FIELD_LIMITS.audioLayer) || 'brown noise',
+        perspective: payload.perspective,
+        details: payload.details,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('request updated.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleCancelRequest(requestId: string) {
+    const path = `customRequests/${requestId}`;
+    try {
+      await updateDoc(doc(db, 'customRequests', requestId), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('request cancelled.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleDeleteRequest(requestId: string) {
+    const path = `customRequests/${requestId}`;
+    try {
+      await deleteDoc(doc(db, 'customRequests', requestId));
+      pushToast('request deleted.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  // Journal & Vision Board actions
+  async function handleCreateEntry(payload: {
+    title: string;
+    category: JournalCategory;
+    mood: string;
+    entryDate: string;
+    body: string;
+    photoUrls: string[];
+  }) {
+    if (!uid) return;
+    const path = `users/${uid}/journalEntries`;
+    try {
+      await addDoc(collection(db, path), {
+        ownerId: uid,
+        title: payload.title,
+        category: payload.category,
+        mood: payload.mood,
+        entryDate: payload.entryDate,
+        body: payload.body,
+        photoUrls: payload.photoUrls.slice(0, FIELD_LIMITS.journalMaxPhotos),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('journal entry saved.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  async function handleUpdateEntry(
+    entryId: string,
+    payload: {
+      title: string;
+      category: JournalCategory;
+      mood: string;
+      entryDate: string;
+      body: string;
+      photoUrls: string[];
+    },
+  ) {
+    if (!uid) return;
+    const path = `users/${uid}/journalEntries/${entryId}`;
+    try {
+      await updateDoc(doc(db, 'users', uid, 'journalEntries', entryId), {
+        title: payload.title,
+        category: payload.category,
+        mood: payload.mood,
+        entryDate: payload.entryDate,
+        body: payload.body,
+        photoUrls: payload.photoUrls.slice(0, FIELD_LIMITS.journalMaxPhotos),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('journal entry updated.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleDeleteEntry(entryId: string) {
+    if (!uid) return;
+    const path = `users/${uid}/journalEntries/${entryId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'journalEntries', entryId));
+      pushToast('journal entry removed.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleCreateVision(payload: {
+    caption: string;
+    intention: string;
+    category: VisionCategory;
+    imageUrl: string;
+  }) {
+    if (!uid) return;
+    const path = `users/${uid}/visionItems`;
+    try {
+      await addDoc(collection(db, path), {
+        ownerId: uid,
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('pinned to your vision board.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  async function handleDeleteVision(itemId: string) {
+    if (!uid) return;
+    const path = `users/${uid}/visionItems/${itemId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'visionItems', itemId));
+      pushToast('removed from vision board.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function logAutoModerationFlag(
+    context: ModerationContext,
+    content: string,
+    reason: ModerationReason,
+    parentId = '',
+  ) {
+    if (!uid || !verified || myModerationStatus) return;
+    const cleanContent = content.trim().slice(0, FIELD_LIMITS.moderationSnapshot);
+    if (!cleanContent) return;
+
+    const targetType: ModerationTargetType =
+      context === 'direct_message' ? 'direct_message' : context === 'reply' ? 'reply' : 'post';
+    const reporterLabel = (
+      currentPublicProfile?.handle
+        ? `@${currentPublicProfile.handle}`
+        : currentPublicProfile?.displayName || user?.displayName || 'listener'
+    ).slice(0, 80);
+
+    try {
+      await addDoc(collection(db, 'moderationReports'), {
+        reporterId: uid,
+        reporterLabel,
+        source: 'auto_filter',
+        targetType,
+        targetId: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        parentId: parentId || '',
+        targetAuthorId: uid,
+        targetAuthorLabel: reporterLabel,
+        contentSnapshot: cleanContent,
+        reason,
+        note: 'blocked before sending by automated message moderation.',
+        status: 'open',
+        resolutionNote: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking moderation log
+    }
+  }
+
+  // Feed Posts (YouTube Community layout)
+  async function handleShareResult(payload: {
+    alias: string;
+    authorHandle: string;
+    authorAvatarUrl: string;
+    subliminalTitle: string;
+    category: FeedCategory;
+    timeframe: string;
+    story: string;
+    hashtags: string[];
+    imageUrl: string;
+  }): Promise<boolean> {
+    if (!uid) return false;
+    if (myModerationStatus) {
+      pushToast(
+        `your account is currently ${myModerationStatus.status}: ${myModerationStatus.reason}`,
+        'error',
+      );
+      return false;
+    }
+
+    const combinedText = [payload.subliminalTitle, payload.story].filter(Boolean).join(' ');
+    const verdict = await moderateMessageText(combinedText, 'post');
+    if (!verdict.allowed) {
+      void logAutoModerationFlag('post', combinedText, verdict.reason || 'other');
+      pushToast(verdict.message || 'this post does not meet feed guidelines.', 'error');
+      return false;
+    }
+
+    const path = 'communityResults';
+    try {
+      await addDoc(collection(db, path), {
+        ownerId: uid,
+        alias: payload.alias,
+        authorHandle: payload.authorHandle,
+        authorAvatarUrl: payload.authorAvatarUrl,
+        subliminalTitle: payload.subliminalTitle,
+        category: payload.category,
+        timeframe: payload.timeframe,
+        story: payload.story,
+        hashtags: payload.hashtags,
+        imageUrl: payload.imageUrl,
+        likesCount: 0,
+        approved: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('posted to feed.');
+      await loadPublicResults();
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+      return false;
+    }
+  }
+
+  async function handleUpdateResult(
+    resultId: string,
+    payload: {
+      alias: string;
+      authorHandle: string;
+      authorAvatarUrl: string;
+      subliminalTitle: string;
+      category: FeedCategory;
+      timeframe: string;
+      story: string;
+      hashtags: string[];
+      imageUrl: string;
+    },
+  ): Promise<boolean> {
+    if (!uid || !verified) return false;
+    if (myModerationStatus) {
+      pushToast(
+        `your account is currently ${myModerationStatus.status}: ${myModerationStatus.reason}`,
+        'error',
+      );
+      return false;
+    }
+
+    const combinedText = [payload.subliminalTitle, payload.story].filter(Boolean).join(' ');
+    const verdict = await moderateMessageText(combinedText, 'post');
+    if (!verdict.allowed) {
+      void logAutoModerationFlag('post', combinedText, verdict.reason || 'other');
+      pushToast(verdict.message || 'this post does not meet feed guidelines.', 'error');
+      return false;
+    }
+
+    const path = `communityResults/${resultId}`;
+    try {
+      await updateDoc(doc(db, 'communityResults', resultId), {
+        alias: payload.alias,
+        authorHandle: payload.authorHandle,
+        authorAvatarUrl: payload.authorAvatarUrl,
+        subliminalTitle: payload.subliminalTitle,
+        category: payload.category,
+        timeframe: payload.timeframe,
+        story: payload.story,
+        hashtags: payload.hashtags,
+        imageUrl: payload.imageUrl,
+        updatedAt: serverTimestamp(),
+      });
+      const fallbackUpdatedAt = Timestamp.now();
+      const applyUpdate = (items: CommunityResult[]) =>
+        items.map((item) =>
+          item.id === resultId
+            ? {
+                ...item,
+                alias: payload.alias,
+                authorHandle: payload.authorHandle,
+                authorAvatarUrl: payload.authorAvatarUrl,
+                subliminalTitle: payload.subliminalTitle,
+                category: payload.category,
+                timeframe: payload.timeframe,
+                story: payload.story,
+                hashtags: payload.hashtags,
+                imageUrl: payload.imageUrl,
+                updatedAt: fallbackUpdatedAt,
+              }
+            : item,
+        );
+      setCommunityResults((prev) => applyUpdate(prev));
+      setAdminAllResults((prev) => applyUpdate(prev));
+      pushToast('post updated.');
+      await loadPublicResults();
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+      return false;
+    }
+  }
+
+  async function handleDeleteResult(resultId: string) {
+    const path = `communityResults/${resultId}`;
+    try {
+      await deleteDoc(doc(db, 'communityResults', resultId));
+      pushToast('post deleted.');
+      await loadPublicResults();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleToggleLikeResult(result: CommunityResult) {
+    if (!uid) return;
+    if (myModerationStatus) {
+      pushToast(
+        `your account is currently ${myModerationStatus.status}: ${myModerationStatus.reason}`,
+        'error',
+      );
+      return;
+    }
+    const resultRef = doc(db, 'communityResults', result.id);
+    const likeRef = doc(db, 'communityResults', result.id, 'likes', uid);
+    const currentlyLiked = likedResultIds.has(result.id);
+    const currentLikes = result.likesCount ?? 0;
+    const nextLikes = currentlyLiked ? Math.max(0, currentLikes - 1) : currentLikes + 1;
+
+    setLikedResultIds((prev) => {
+      const next = new Set(prev);
+      if (currentlyLiked) next.delete(result.id);
+      else next.add(result.id);
+      return next;
+    });
+    setCommunityResults((prev) =>
+      prev.map((item) => (item.id === result.id ? { ...item, likesCount: nextLikes } : item)),
+    );
+
+    try {
+      const batch = writeBatch(db);
+      if (currentlyLiked) {
+        batch.delete(likeRef);
+        batch.update(resultRef, { likesCount: nextLikes });
+      } else {
+        batch.set(likeRef, { ownerId: uid, createdAt: serverTimestamp() });
+        batch.update(resultRef, { likesCount: nextLikes });
+      }
+      await batch.commit();
+    } catch (error) {
+      // Revert optimistic state on error
+      setLikedResultIds((prev) => {
+        const next = new Set(prev);
+        if (currentlyLiked) next.add(result.id);
+        else next.delete(result.id);
+        return next;
+      });
+      setCommunityResults((prev) =>
+        prev.map((item) => (item.id === result.id ? { ...item, likesCount: currentLikes } : item)),
+      );
+      handleFirestoreError(error, OperationType.UPDATE, `communityResults/${result.id}`);
+    }
+  }
+
+  const handleLoadComments = useCallback(async (resultId: string) => {
+    setLoadingCommentsIds((prev) => {
+      const next = new Set(prev);
+      next.add(resultId);
+      return next;
+    });
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'communityResults', resultId, 'comments'), limit(50)),
+      );
+      const items: ResultComment[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<ResultComment, 'id'>),
+      }));
+      items.sort((a, b) => (a.createdAt?.toMillis() || 0) - (b.createdAt?.toMillis() || 0));
+      setCommentsByResultId((prev) => ({ ...prev, [resultId]: items }));
+    } catch (error) {
+      console.error('Failed to load post comments:', error);
+    } finally {
+      setLoadingCommentsIds((prev) => {
+        const next = new Set(prev);
+        next.delete(resultId);
+        return next;
+      });
+    }
+  }, []);
+
+  async function handleAddComment(resultId: string, bodyText: string): Promise<boolean> {
+    if (!uid || !user) return false;
+    if (myModerationStatus) {
+      pushToast(
+        `your account is currently ${myModerationStatus.status}: ${myModerationStatus.reason}`,
+        'error',
+      );
+      return false;
+    }
+
+    const cleanBody = bodyText.trim().slice(0, FIELD_LIMITS.commentBody);
+    if (!cleanBody) return false;
+
+    const verdict = await moderateMessageText(cleanBody, 'reply');
+    if (!verdict.allowed) {
+      void logAutoModerationFlag('reply', cleanBody, verdict.reason || 'other', resultId);
+      pushToast(verdict.message || 'this reply does not meet feed guidelines.', 'error');
+      return false;
+    }
+
+    const path = `communityResults/${resultId}/comments`;
+    try {
+      const authorName = (
+        currentPublicProfile?.displayName ||
+        user.displayName ||
+        'sweetener listener'
+      ).slice(0, 60);
+      const authorHandle = (
+        currentPublicProfile?.handle ||
+        formatHandle(authorName, uid)
+      ).slice(0, 32);
+      const authorAvatarUrl = currentPublicProfile?.avatarUrl || '';
+      await addDoc(collection(db, path), {
+        ownerId: uid,
+        authorName,
+        authorHandle,
+        authorAvatarUrl,
+        body: cleanBody,
+        createdAt: serverTimestamp(),
+      });
+      await handleLoadComments(resultId);
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+      return false;
+    }
+  }
+
+  async function handleDeleteComment(resultId: string, commentId: string) {
+    const path = `communityResults/${resultId}/comments/${commentId}`;
+    try {
+      await deleteDoc(doc(db, 'communityResults', resultId, 'comments', commentId));
+      await handleLoadComments(resultId);
+      pushToast('reply removed.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleSavePublicProfile(payload: {
+    handle: string;
+    displayName: string;
+    bio: string;
+    avatarUrl: string;
+    websiteUrl: string;
+  }) {
+    if (!uid) return;
+    const path = `publicProfiles/${uid}`;
+    const ref = doc(db, 'publicProfiles', uid);
+    try {
+      const existing = profilesByUid[uid];
+      if (existing) {
+        await updateDoc(ref, {
+          handle: payload.handle,
+          displayName: payload.displayName,
+          bio: payload.bio,
+          avatarUrl: payload.avatarUrl,
+          websiteUrl: payload.websiteUrl,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          ownerId: uid,
+          handle: payload.handle,
+          displayName: payload.displayName,
+          bio: payload.bio,
+          avatarUrl: payload.avatarUrl,
+          websiteUrl: payload.websiteUrl,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      const fallbackNow = Timestamp.now();
+      setProfilesByUid((prev) => ({
+        ...prev,
+        [uid]: {
+          ownerId: uid,
+          ...payload,
+          followersCount: existing?.followersCount ?? 0,
+          createdAt: existing?.createdAt || fallbackNow,
+          updatedAt: fallbackNow,
+        },
+      }));
+      pushToast('profile saved.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  function handleOpenUserProfile(targetUid: string) {
+    setViewedProfileUid(targetUid);
+    handleSelectView('profile');
+  }
+
+  function handleSelectFeedHashtag(tag: string | null) {
+    const clean = tag ? normalizeHashtag(tag) : '';
+    setActiveFeedHashtag(clean || null);
+    if (clean) {
+      setActiveFeedSearch(null);
+      setFeedTab('feed');
+      handleSelectView('results');
+    }
+  }
+
+  function handleSelectFeedSearch(topicQuery: string | null) {
+    const clean = topicQuery?.trim() || '';
+    setActiveFeedSearch(clean || null);
+    if (clean) {
+      setActiveFeedHashtag(null);
+      setFeedTab('feed');
+      handleSelectView('results');
+    }
+  }
+
+  async function handleToggleFollow(targetUid: string) {
+    if (!uid || !verified || targetUid === uid) return;
+    if (myModerationStatus) {
+      pushToast(
+        `your account is currently ${myModerationStatus.status}: ${myModerationStatus.reason}`,
+        'error',
+      );
+      return;
+    }
+    const targetRef = doc(db, 'publicProfiles', targetUid);
+    const followerRef = doc(db, 'publicProfiles', targetUid, 'followers', uid);
+    const followingRef = doc(db, 'publicProfiles', uid, 'following', targetUid);
+
+    const targetSnap = await getDoc(targetRef);
+    if (!targetSnap.exists()) {
+      pushToast('this listener has not activated their public profile yet.', 'error');
+      return;
+    }
+
+    const currentlyFollowing = followingIds.has(targetUid);
+    const serverFollowersCount = Number(targetSnap.data()?.followersCount ?? 0);
+    const nextCount = currentlyFollowing
+      ? Math.max(0, serverFollowersCount - 1)
+      : serverFollowersCount + 1;
+
+    setFollowingIds((prev) => {
+      const next = new Set(prev);
+      if (currentlyFollowing) next.delete(targetUid);
+      else next.add(targetUid);
+      return next;
+    });
+    setProfilesByUid((prev) => {
+      const existing = prev[targetUid];
+      if (!existing) return prev;
+      return { ...prev, [targetUid]: { ...existing, followersCount: nextCount } };
+    });
+
+    try {
+      const batch = writeBatch(db);
+      if (currentlyFollowing) {
+        batch.delete(followerRef);
+        batch.delete(followingRef);
+        batch.update(targetRef, { followersCount: nextCount });
+      } else {
+        batch.set(followerRef, { ownerId: uid, createdAt: serverTimestamp() });
+        batch.set(followingRef, { ownerId: uid, targetUid, createdAt: serverTimestamp() });
+        batch.update(targetRef, { followersCount: nextCount });
+      }
+      await batch.commit();
+      pushToast(currentlyFollowing ? 'unfollowed.' : 'following.');
+    } catch (error) {
+      setFollowingIds((prev) => {
+        const next = new Set(prev);
+        if (currentlyFollowing) next.add(targetUid);
+        else next.delete(targetUid);
+        return next;
+      });
+      setProfilesByUid((prev) => {
+        const existing = prev[targetUid];
+        if (!existing) return prev;
+        return { ...prev, [targetUid]: { ...existing, followersCount: serverFollowersCount } };
+      });
+      handleFirestoreError(error, OperationType.WRITE, `publicProfiles/${targetUid}`);
+    }
+  }
+
+  async function handleSendDirectMessage(recipientUid: string, rawBody: string): Promise<boolean> {
+    if (!uid || !verified || recipientUid === uid) return false;
+    if (myModerationStatus) {
+      pushToast(
+        `your account is currently ${myModerationStatus.status}: ${myModerationStatus.reason}`,
+        'error',
+      );
+      return false;
+    }
+
+    const cleanBody = rawBody.trim().slice(0, FIELD_LIMITS.directMessageBody);
+    if (!cleanBody) return false;
+
+    const convId = getConversationId(uid, recipientUid);
+    const verdict = await moderateMessageText(cleanBody, 'direct_message');
+    if (!verdict.allowed) {
+      void logAutoModerationFlag('direct_message', cleanBody, verdict.reason || 'other', convId);
+      pushToast(
+        verdict.message || 'this message does not meet community guidelines and was not sent.',
+        'error',
+      );
+      return false;
+    }
+
+    const recipientSnap = await getDoc(doc(db, 'publicProfiles', recipientUid));
+    if (!recipientSnap.exists()) {
+      pushToast('this listener has not activated their public profile yet.', 'error');
+      return false;
+    }
+
+    // Guarantee sender's public profile exists so conversation rules pass
+    const senderProfileRef = doc(db, 'publicProfiles', uid);
+    const senderSnap = await getDoc(senderProfileRef);
+    if (!senderSnap.exists()) {
+      const displayName = (user?.displayName || 'sweetener listener').slice(0, 60);
+      const handle = formatHandle(displayName, uid);
+      await setDoc(senderProfileRef, {
+        ownerId: uid,
+        handle,
+        displayName,
+        bio: '',
+        avatarUrl: '',
+        websiteUrl: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const convRef = doc(db, 'conversations', convId);
+    const msgRef = doc(collection(db, 'conversations', convId, 'messages'));
+    const convExists = conversations.some((c) => c.id === convId);
+    const preview = cleanBody.slice(0, FIELD_LIMITS.directMessagePreview);
+
+    try {
+      const batch = writeBatch(db);
+      if (convExists) {
+        batch.update(convRef, {
+          lastMessageText: preview,
+          lastSenderId: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        const sortedParticipants = [uid, recipientUid].sort();
+        batch.set(convRef, {
+          participantIds: sortedParticipants,
+          lastMessageText: preview,
+          lastSenderId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      batch.set(msgRef, {
+        senderId: uid,
+        body: cleanBody,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `conversations/${convId}`);
+      return false;
+    }
+  }
+
+  async function handleCreateGlowUpLog(payload: {
+    title: string;
+    category: SubliminalCategory;
+    entryDate: string;
+    feeling: string;
+    milestoneNote: string;
+  }) {
+    if (!uid) return;
+    const path = `users/${uid}/glowUpLogs`;
+    try {
+      await addDoc(collection(db, path), {
+        ownerId: uid,
+        ...payload,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('milestone logged.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  async function handleDeleteGlowUpLog(logId: string) {
+    if (!uid) return;
+    const path = `users/${uid}/glowUpLogs/${logId}`;
+    try {
+      await deleteDoc(doc(db, 'users', uid, 'glowUpLogs', logId));
+      pushToast('milestone removed.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  // Creator Studio (admin only)
+  async function handlePublishStarterCatalog() {
+    if (!isAdmin) return;
+    const path = 'subliminals';
+    try {
+      const batch = writeBatch(db);
+      LEGACY_SUBLIMINAL_IDS.forEach((legacyId) => {
+        if (cloudSubliminalIds.has(legacyId)) {
+          batch.delete(doc(db, path, legacyId));
+        }
+      });
+      INITIAL_SUBLIMINALS.forEach((item) => {
+        const ref = doc(db, path, item.id);
+        batch.set(ref, {
+          title: item.title,
+          slug: item.slug,
+          category: item.category,
+          durationLabel: item.durationLabel,
+          youtubeUrl: item.youtubeUrl,
+          youtubeId: item.youtubeId,
+          thumbnailUrl: item.thumbnailUrl,
+          tagline: item.tagline,
+          audioNote: item.audioNote,
+          benefits: item.benefits,
+          affirmations: item.affirmations,
+          featured: item.featured,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      await loadPublicCatalog();
+      pushToast('verified @sweetenershop catalog synced to cloud.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  const handleSyncYouTubeUploads = useCallback(
+    async (forceRefresh = true, silent = false) => {
+      if (!isAdmin) return;
+      setYoutubeSyncing(true);
+      const path = 'subliminals';
+      try {
+        const fresh = forceRefresh ? await loadYouTubeUploads(true) : youtubeUploads;
+        const knownYoutubeIds = new Set(
+          cloudSubliminals.map((item) => item.youtubeId).filter(Boolean),
+        );
+        const seedYtIds = new Set(INITIAL_SUBLIMINALS.map((item) => item.youtubeId).filter(Boolean));
+        const missingFromYouTube = fresh.filter(
+          (item) => item.youtubeId && !knownYoutubeIds.has(item.youtubeId),
+        );
+
+        const batch = writeBatch(db);
+        let writeCount = 0;
+
+        if (cloudSubliminals.length === 0) {
+          INITIAL_SUBLIMINALS.forEach((item) => {
+            if (!knownYoutubeIds.has(item.youtubeId)) {
+              batch.set(doc(db, path, item.id), {
+                title: item.title,
+                slug: item.slug,
+                category: item.category,
+                durationLabel: item.durationLabel,
+                youtubeUrl: item.youtubeUrl,
+                youtubeId: item.youtubeId,
+                thumbnailUrl: item.thumbnailUrl,
+                tagline: item.tagline,
+                audioNote: item.audioNote,
+                benefits: item.benefits,
+                affirmations: item.affirmations,
+                featured: item.featured,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              writeCount += 1;
+            }
+          });
+        }
+
+        missingFromYouTube.forEach((item) => {
+          if (cloudSubliminals.length === 0 && seedYtIds.has(item.youtubeId)) return;
+          if (!/^[a-zA-Z0-9_-]{1,128}$/.test(item.id)) return;
+          batch.set(doc(db, path, item.id), {
+            title: item.title.slice(0, FIELD_LIMITS.subliminalTitle),
+            slug: item.slug.slice(0, FIELD_LIMITS.subliminalSlug),
+            category: item.category,
+            durationLabel: item.durationLabel.slice(0, FIELD_LIMITS.durationLabel) || 'youtube',
+            youtubeUrl: item.youtubeUrl.slice(0, FIELD_LIMITS.youtubeUrl),
+            youtubeId: item.youtubeId.slice(0, FIELD_LIMITS.youtubeId),
+            thumbnailUrl: item.thumbnailUrl.slice(0, FIELD_LIMITS.thumbnailUrl),
+            tagline: item.tagline.slice(0, FIELD_LIMITS.tagline),
+            audioNote: item.audioNote.slice(0, FIELD_LIMITS.audioNote),
+            benefits: item.benefits.slice(0, FIELD_LIMITS.maxBenefits),
+            affirmations: item.affirmations.slice(0, FIELD_LIMITS.maxAffirmations),
+            featured: item.featured,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          writeCount += 1;
+        });
+
+        if (writeCount > 0) {
+          await batch.commit();
+          await loadPublicCatalog();
+          if (!silent) {
+            pushToast(`synced ${writeCount} youtube ${writeCount === 1 ? 'upload' : 'uploads'} to library.`);
+          }
+        } else if (!silent) {
+          pushToast('youtube library is already up to date.');
+        }
+      } catch (error) {
+        if (!silent) {
+          handleFirestoreError(error, OperationType.WRITE, path);
+        }
+      } finally {
+        setYoutubeSyncing(false);
+      }
+    },
+    [isAdmin, loadYouTubeUploads, youtubeUploads, cloudSubliminals, loadPublicCatalog, pushToast],
+  );
+
+  // Automatically save new @sweetenershop YouTube uploads into Firestore when creator visits
+  useEffect(() => {
+    if (!isAdmin || catalogLoading || youtubeUploads.length === 0) return;
+    const pending = unsyncedYouTubeUploads.filter(
+      (item) => !autoSyncedYoutubeIdsRef.current.has(item.youtubeId),
+    );
+    if (pending.length === 0) return;
+    pending.forEach((item) => autoSyncedYoutubeIdsRef.current.add(item.youtubeId));
+    void handleSyncYouTubeUploads(false, true);
+  }, [isAdmin, catalogLoading, youtubeUploads, unsyncedYouTubeUploads, handleSyncYouTubeUploads]);
+
+  async function handleSaveSubliminal(
+    payload: Omit<Subliminal, 'createdAt' | 'updatedAt'>,
+    isExistingInCloud: boolean,
+  ) {
+    if (!isAdmin) return;
+    const path = `subliminals/${payload.id}`;
+    try {
+      if (isExistingInCloud) {
+        await updateDoc(doc(db, 'subliminals', payload.id), {
+          title: payload.title,
+          slug: payload.slug,
+          category: payload.category,
+          durationLabel: payload.durationLabel,
+          youtubeUrl: payload.youtubeUrl,
+          youtubeId: payload.youtubeId,
+          thumbnailUrl: payload.thumbnailUrl,
+          tagline: payload.tagline,
+          audioNote: payload.audioNote,
+          benefits: payload.benefits,
+          affirmations: payload.affirmations,
+          featured: payload.featured,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(doc(db, 'subliminals', payload.id), {
+          title: payload.title,
+          slug: payload.slug,
+          category: payload.category,
+          durationLabel: payload.durationLabel,
+          youtubeUrl: payload.youtubeUrl,
+          youtubeId: payload.youtubeId,
+          thumbnailUrl: payload.thumbnailUrl,
+          tagline: payload.tagline,
+          audioNote: payload.audioNote,
+          benefits: payload.benefits,
+          affirmations: payload.affirmations,
+          featured: payload.featured,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await loadPublicCatalog();
+      setSelectedSubliminal((prev) =>
+        prev && prev.id === payload.id ? { ...payload } : prev,
+      );
+      pushToast(`“${payload.title}” saved.`);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async function handleDeleteSubliminal(id: string) {
+    if (!isAdmin) return;
+    const path = `subliminals/${id}`;
+    try {
+      await deleteDoc(doc(db, 'subliminals', id));
+      await loadPublicCatalog();
+      pushToast('subliminal removed from catalog.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleUpdateRequestAdmin(
+    requestId: string,
+    payload: {
+      status: RequestStatus;
+      creatorNote: string;
+      deliveryUrl: string;
+      paymentVerified: boolean;
+    },
+  ) {
+    if (!isAdmin) return;
+    const path = `customRequests/${requestId}`;
+    try {
+      await updateDoc(doc(db, 'customRequests', requestId), {
+        status: payload.status,
+        creatorNote: payload.creatorNote.slice(0, FIELD_LIMITS.creatorNote),
+        deliveryUrl: payload.deliveryUrl.slice(0, FIELD_LIMITS.deliveryUrl),
+        paymentVerified: payload.paymentVerified,
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('request updated.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleSavePayPalSettings(next: ShopPayPalSettings) {
+    if (!isAdmin) return;
+    const path = 'shopSettings/paypal';
+    try {
+      await setDoc(doc(db, 'shopSettings', 'paypal'), {
+        paypalMeUrl: next.paypalMeUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        singleFocusUrl: next.singleFocusUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        whisperedSoloUrl: next.whisperedSoloUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        deluxeBundleUrl: next.deluxeBundleUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        updatedAt: serverTimestamp(),
+      });
+      setPaypalSettings({
+        paypalMeUrl: next.paypalMeUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        singleFocusUrl: next.singleFocusUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        whisperedSoloUrl: next.whisperedSoloUrl.slice(0, FIELD_LIMITS.paypalUrl),
+        deluxeBundleUrl: next.deluxeBundleUrl.slice(0, FIELD_LIMITS.paypalUrl),
+      });
+      pushToast('paypal checkout links saved.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async function handleToggleResultApproved(resultId: string, approved: boolean) {
+    if (!isAdmin) return;
+    const path = `communityResults/${resultId}`;
+    try {
+      await updateDoc(doc(db, 'communityResults', resultId), {
+        approved,
+        updatedAt: serverTimestamp(),
+      });
+      await loadPublicResults();
+      pushToast(approved ? 'result shown publicly.' : 'result hidden from archive.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+  async function handleSubmitReport(
+    payload: ReportTarget & { reason: ModerationReason; note: string },
+  ) {
+    if (!uid || !verified) return;
+    if (myModerationStatus) {
+      pushToast('restricted accounts cannot submit reports.', 'error');
+      return;
+    }
+
+    const reporterLabel = (
+      currentPublicProfile?.handle
+        ? `@${currentPublicProfile.handle}`
+        : currentPublicProfile?.displayName || user?.displayName || 'listener'
+    ).slice(0, 80);
+
+    const path = 'moderationReports';
+    try {
+      await addDoc(collection(db, path), {
+        reporterId: uid,
+        reporterLabel,
+        source: 'user_report',
+        targetType: payload.targetType,
+        targetId: payload.targetId,
+        parentId: payload.parentId || '',
+        targetAuthorId: payload.targetAuthorId,
+        targetAuthorLabel: (payload.targetAuthorLabel || 'listener').slice(0, 80),
+        contentSnapshot: (payload.contentSnapshot || 'reported content').slice(
+          0,
+          FIELD_LIMITS.moderationSnapshot,
+        ),
+        reason: payload.reason,
+        note: payload.note.slice(0, FIELD_LIMITS.moderationNote),
+        status: 'open',
+        resolutionNote: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      pushToast('report submitted for review.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  async function handleRestrictUserManual(
+    targetUid: string,
+    status: ModeratedUserStatus,
+    reason: string,
+  ) {
+    if (!isAdmin || !uid) return;
+    const cleanTargetUid = targetUid.trim();
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanTargetUid)) {
+      pushToast('enter a valid user id.', 'error');
+      return;
+    }
+    if (cleanTargetUid === uid) {
+      pushToast('cannot restrict your own creator account.', 'error');
+      return;
+    }
+    const cleanReason = (reason.trim() || MODERATION_REASON_LABELS.other).slice(
+      0,
+      FIELD_LIMITS.moderationReason,
+    );
+    const userModRef = doc(db, 'moderatedUsers', cleanTargetUid);
+    const path = `moderatedUsers/${cleanTargetUid}`;
+
+    try {
+      const existingSnap = await getDoc(userModRef);
+      if (existingSnap.exists()) {
+        await updateDoc(userModRef, {
+          status,
+          reason: cleanReason,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(userModRef, {
+          ownerId: cleanTargetUid,
+          status,
+          reason: cleanReason,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (status === 'removed') {
+        const postsToHide = adminAllResults.filter(
+          (item) => item.ownerId === cleanTargetUid && item.approved !== false,
+        );
+        if (postsToHide.length > 0) {
+          const batch = writeBatch(db);
+          postsToHide.forEach((item) => {
+            batch.update(doc(db, 'communityResults', item.id), {
+              approved: false,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          await batch.commit();
+          await loadPublicResults();
+        }
+      }
+
+      pushToast(status === 'removed' ? 'user removed from community.' : 'user suspended.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  async function handleReinstateUser(userId: string) {
+    if (!isAdmin) return;
+    const path = `moderatedUsers/${userId}`;
+    try {
+      await deleteDoc(doc(db, 'moderatedUsers', userId));
+      pushToast('user reinstated.');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  async function handleResolveModerationReport(
+    report: ModerationReport,
+    action: 'dismiss' | 'remove_content' | 'suspend_user' | 'remove_user',
+  ) {
+    if (!isAdmin || !uid) return;
+    const reportRef = doc(db, 'moderationReports', report.id);
+    const path = `moderationReports/${report.id}`;
+
+    try {
+      if (action === 'dismiss') {
+        await updateDoc(reportRef, {
+          status: 'dismissed',
+          resolutionNote: 'dismissed by creator',
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('report dismissed.');
+        return;
+      }
+
+      if (action === 'remove_content') {
+        if (report.source === 'user_report') {
+          try {
+            if (report.targetType === 'post') {
+              await deleteDoc(doc(db, 'communityResults', report.targetId));
+              await loadPublicResults();
+            } else if (report.targetType === 'reply' && report.parentId) {
+              await deleteDoc(
+                doc(db, 'communityResults', report.parentId, 'comments', report.targetId),
+              );
+              await handleLoadComments(report.parentId);
+            } else if (report.targetType === 'direct_message' && report.parentId) {
+              await deleteDoc(
+                doc(db, 'conversations', report.parentId, 'messages', report.targetId),
+              );
+            }
+          } catch (deleteError) {
+            console.warn('Reported target may already be deleted:', deleteError);
+          }
+        }
+        await updateDoc(reportRef, {
+          status: 'content_removed',
+          resolutionNote: 'content removed by creator',
+          updatedAt: serverTimestamp(),
+        });
+        pushToast('reported content removed.');
+        return;
+      }
+
+      const targetStatus: ModeratedUserStatus = action === 'remove_user' ? 'removed' : 'suspended';
+      const restrictionReason =
+        MODERATION_REASON_LABELS[report.reason] || 'feed & message policy violation';
+      if (report.targetAuthorId && report.targetAuthorId !== uid) {
+        await handleRestrictUserManual(report.targetAuthorId, targetStatus, restrictionReason);
+      }
+      await updateDoc(reportRef, {
+        status: 'user_removed',
+        resolutionNote:
+          targetStatus === 'removed'
+            ? 'user removed by creator'
+            : 'user suspended by creator',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+
+
+
+  const customerVisibleRequests = useMemo(
+    () => (uid ? requests.filter((req) => req.ownerId === uid) : []),
+    [requests, uid],
+  );
+
+  const isDarkFilmView = activeView === 'results' || activeView === 'profile';
+
+  return (
+    <div
+      className={`min-h-screen flex flex-col ${
+        isDarkFilmView
+          ? 'film-surface bg-[#161210] text-[#E8DCE0]'
+          : 'bg-[#FAFAFA] text-[#1C1C1E]'
+      }`}
+    >
+      <Navbar
+        activeView={activeView}
+        onSelectView={handleSelectView}
+        user={user}
+        publicProfile={currentPublicProfile}
+        isAdmin={isAdmin}
+        onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
+        onOpenOwnProfile={() => {
+          if (uid) handleOpenUserProfile(uid);
+          else handleSelectView('profile');
+        }}
+        onOpenAccountData={() => {
+          if (uid && verified) setAccountModalOpen(true);
+          else void handleSignIn();
+        }}
+        onOpenStudio={() => {
+          setStudioEditTarget(null);
+          setStudioOpen(true);
+        }}
+      />
+
+      <main className="flex-1">
+        {activeView === 'library' && (
+          <LibraryView
+            subliminals={subliminals}
+            loading={catalogLoading}
+            onSelectSubliminal={setSelectedSubliminal}
+            onNavigate={handleSelectView}
+          />
+        )}
+
+        {activeView === 'shop' && (
+          <ShopView
+            isSignedIn={Boolean(user && verified)}
+            defaultDisplayName={user?.displayName || ''}
+            requests={customerVisibleRequests}
+            loading={requestsLoading}
+            paypalSettings={paypalSettings}
+            onRequireSignIn={() => void handleSignIn()}
+            onCreateRequest={handleCreateRequest}
+            onSavePaymentReference={handleSavePaymentReference}
+            onUpdateRequest={handleUpdateRequestOwner}
+            onCancelRequest={handleCancelRequest}
+            onDeleteRequest={handleDeleteRequest}
+            onCopySuccess={(msg) => pushToast(msg)}
+          />
+        )}
+
+        {activeView === 'playlists' && (
+          <PlaylistsView
+            isSignedIn={Boolean(user && verified)}
+            subliminals={subliminals}
+            playlists={playlists}
+            routineLogs={routineLogs}
+            dailySubliminalIds={dailySubliminalIds}
+            listenCounts={listenCounts}
+            onRequireSignIn={() => void handleSignIn()}
+            onSelectSubliminal={setSelectedSubliminal}
+            onRecordListen={handleRecordListen}
+            onToggleDailySubliminal={handleToggleDailySubliminal}
+            onSetDailySubliminals={handleSetDailySubliminals}
+            onCreatePlaylist={(name, desc) => handleCreatePlaylist(name, desc)}
+            onDeletePlaylist={handleDeletePlaylist}
+            onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
+            onToggleCompletedToday={handleToggleCompletedToday}
+            onToggleCalendarDay={handleToggleCalendarDay}
+            onToggleHydratedToday={handleToggleHydratedToday}
+            onSaveIntentionToday={handleSaveIntentionToday}
+          />
+        )}
+
+        {activeView === 'journal' && (
+          <JournalView
+            isSignedIn={Boolean(user && verified)}
+            entries={journalEntries}
+            visionItems={visionItems}
+            onRequireSignIn={() => void handleSignIn()}
+            onCreateEntry={handleCreateEntry}
+            onUpdateEntry={handleUpdateEntry}
+            onDeleteEntry={handleDeleteEntry}
+            onCreateVision={handleCreateVision}
+            onDeleteVision={handleDeleteVision}
+          />
+        )}
+
+        {activeView === 'results' && (
+          <ResultsView
+            isSignedIn={Boolean(user && verified)}
+            currentUid={uid}
+            currentProfile={currentPublicProfile}
+            moderationStatus={myModerationStatus}
+            profilesByUid={profilesByUid}
+            subliminals={subliminals}
+            communityResults={communityResults}
+            activeTab={feedTab}
+            onChangeTab={setFeedTab}
+            likedResultIds={likedResultIds}
+            commentsByResultId={commentsByResultId}
+            loadingCommentsIds={loadingCommentsIds}
+            glowUpLogs={glowUpLogs}
+            activeHashtag={activeFeedHashtag}
+            onSelectHashtag={handleSelectFeedHashtag}
+            activeSearchQuery={activeFeedSearch}
+            onSelectSearchQuery={handleSelectFeedSearch}
+            onRequireSignIn={() => void handleSignIn()}
+            onShareResult={handleShareResult}
+            onUpdateResult={handleUpdateResult}
+            onDeleteResult={handleDeleteResult}
+            onToggleLikeResult={handleToggleLikeResult}
+            onLoadComments={handleLoadComments}
+            onAddComment={handleAddComment}
+            onDeleteComment={handleDeleteComment}
+            onReportTarget={setReportTarget}
+            onOpenUserProfile={handleOpenUserProfile}
+            onCreateGlowUpLog={handleCreateGlowUpLog}
+            onDeleteGlowUpLog={handleDeleteGlowUpLog}
+          />
+        )}
+
+        {activeView === 'profile' && (
+          <ProfileView
+            isSignedIn={Boolean(user && verified)}
+            currentUid={uid}
+            currentProfile={currentPublicProfile}
+            moderationStatus={myModerationStatus}
+            viewedUid={viewedProfileUid || uid}
+            viewedProfile={
+              (viewedProfileUid || uid) ? profilesByUid[viewedProfileUid || uid || ''] || null : null
+            }
+            profilesByUid={profilesByUid}
+            fallbackDisplayName={user?.displayName || 'sweetener listener'}
+            currentUserCreationTime={user?.metadata?.creationTime || null}
+            subliminals={subliminals}
+            communityResults={communityResults}
+            visionItems={visionItems}
+            playlists={playlists}
+            routineLogs={routineLogs}
+            listenCounts={listenCounts}
+            likedResultIds={likedResultIds}
+            followingIds={followingIds}
+            conversations={conversations}
+            onRequireSignIn={() => void handleSignIn()}
+            onNavigate={handleSelectView}
+            onOpenOwnProfile={() => {
+              if (uid) handleOpenUserProfile(uid);
+              else void handleSignIn();
+            }}
+            onOpenUserProfile={handleOpenUserProfile}
+            onOpenFeedTab={(nextTab) => {
+              setFeedTab(nextTab);
+              handleSelectView('results');
+            }}
+            onOpenHashtag={(tag) => handleSelectFeedHashtag(tag)}
+            onOpenTopic={(topicQuery) => handleSelectFeedSearch(topicQuery)}
+            onToggleFollow={handleToggleFollow}
+            onSendDirectMessage={handleSendDirectMessage}
+            onReportTarget={setReportTarget}
+            onShareResult={handleShareResult}
+            onUpdateResult={handleUpdateResult}
+            onSavePublicProfile={handleSavePublicProfile}
+            onOpenAccountData={() => {
+              if (uid && verified) setAccountModalOpen(true);
+              else void handleSignIn();
+            }}
+            onReactivateAccount={handleReactivateAccount}
+            onToggleLikeResult={handleToggleLikeResult}
+            onDeleteResult={handleDeleteResult}
+          />
+        )}
+
+        {activeView === 'privacy' && <PrivacyView onSelectView={handleSelectView} />}
+      </main>
+
+      <Footer onSelectView={handleSelectView} dark={isDarkFilmView} />
+
+      <SubliminalDrawer
+        subliminal={selectedSubliminal}
+        onClose={() => setSelectedSubliminal(null)}
+        playlists={playlists}
+        completedTodayIds={completedTodayIds}
+        isSignedIn={Boolean(user && verified)}
+        isAdmin={isAdmin}
+        onRequireSignIn={() => void handleSignIn()}
+        onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
+        onCreateQuickPlaylist={(name, id) => handleCreatePlaylist(name, '', id)}
+        onToggleCompletedToday={handleToggleCompletedToday}
+        onCopySuccess={() => pushToast('affirmation sheet copied.')}
+        onEditInStudio={(item) => {
+          setSelectedSubliminal(null);
+          setStudioEditTarget(item);
+          setStudioOpen(true);
+        }}
+      />
+
+      {isAdmin && (
+        <CreatorStudioModal
+          open={studioOpen}
+          onClose={() => {
+            setStudioOpen(false);
+            setStudioEditTarget(null);
+          }}
+          initialSubliminalToEdit={studioEditTarget}
+          subliminals={subliminals}
+          hasCloudSubliminals={cloudSubliminals.length > 0}
+          allRequests={requests}
+          allResults={adminAllResults}
+          moderationReports={moderationReports}
+          moderatedUsers={moderatedUsers}
+          profilesByUid={profilesByUid}
+          paypalSettings={paypalSettings}
+          onSavePayPalSettings={handleSavePayPalSettings}
+          onPublishStarterCatalog={handlePublishStarterCatalog}
+          onSyncYouTubeUploads={() => handleSyncYouTubeUploads(true, false)}
+          youtubeUploadsCount={youtubeUploads.length}
+          unsyncedYouTubeCount={unsyncedYouTubeUploads.length}
+          youtubeSyncing={youtubeSyncing}
+          onSaveSubliminal={handleSaveSubliminal}
+          onDeleteSubliminal={handleDeleteSubliminal}
+          onUpdateRequestAdmin={handleUpdateRequestAdmin}
+          onToggleResultApproved={handleToggleResultApproved}
+          onDeleteResult={handleDeleteResult}
+          onResolveModerationReport={handleResolveModerationReport}
+          onRestrictUserManual={handleRestrictUserManual}
+          onReinstateUser={handleReinstateUser}
+          cloudSubliminalIds={cloudSubliminalIds}
+        />
+      )}
+
+      <ReportModal
+        target={reportTarget}
+        onClose={() => setReportTarget(null)}
+        onSubmitReport={handleSubmitReport}
+      />
+
+      {uid && verified && (
+        <AccountDataModal
+          open={accountModalOpen}
+          onClose={() => setAccountModalOpen(false)}
+          userEmail={user?.email || null}
+          handle={
+            currentPublicProfile?.handle ||
+            formatHandle(user?.displayName || 'sweetener', uid)
+          }
+          isDeactivated={Boolean(currentPublicProfile?.deactivated)}
+          onDownloadData={handleDownloadUserData}
+          onDeactivateAccount={handleDeactivateAccount}
+          onReactivateAccount={handleReactivateAccount}
+          onDeleteAccountPermanently={handleDeleteAccountPermanently}
+        />
+      )}
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}

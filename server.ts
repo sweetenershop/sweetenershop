@@ -1,0 +1,450 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { createServer as createViteServer } from 'vite';
+import {
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteSessionToken,
+  getRedirectUri,
+  getSessionToken,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveSessionToken,
+} from './server/oauthHelpers.ts';
+import { moderateUserText, type ModerationContext } from './server/moderation.ts';
+import { fetchYouTubeChannelUploads } from './server/youtubeFeed.ts';
+
+const PINTEREST_AUTHORIZE_URL = 'https://www.pinterest.com/oauth/';
+const PINTEREST_TOKEN_URL = 'https://api.pinterest.com/v5/oauth/token';
+const PINTEREST_API_BASE = 'https://api.pinterest.com/v5';
+const PINTEREST_SCOPE = 'boards:read,pins:read';
+
+const app = express();
+// Nginx terminates TLS and forwards X-Forwarded-Proto: https in Cloud Run preview
+app.set('trust proxy', 1);
+app.use(express.json());
+app.use(cookieParser());
+
+const BASE_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'none' as const,
+  path: '/',
+};
+
+const STATE_COOKIE_BASE = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'none' as const,
+  path: '/auth/callback',
+};
+
+function sanitizeHttpsUrl(raw: unknown, maxLen = 500): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLen) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function pickPinImageUrl(pin: Record<string, unknown>): string {
+  const media = pin['media'] as
+    | { images?: Record<string, { url?: unknown }> }
+    | undefined;
+  const images = media?.images;
+  if (!images || typeof images !== 'object') return '';
+  const preferredKeys = ['600x', '1200x', 'originals', '400x300', '150x150'];
+  for (const key of preferredKeys) {
+    const candidate = sanitizeHttpsUrl(images[key]?.url);
+    if (candidate) return candidate;
+  }
+  for (const variant of Object.values(images)) {
+    const candidate = sanitizeHttpsUrl(variant?.url);
+    if (candidate) return candidate;
+  }
+  return '';
+}
+
+function isPinterestConfigured(): boolean {
+  return Boolean(
+    process.env['PINTEREST_CLIENT_ID']?.trim() &&
+      process.env['PINTEREST_CLIENT_SECRET']?.trim(),
+  );
+}
+
+// 1. Return Pinterest OAuth authorization URL and set browser-bound state nonce cookie
+app.get('/api/auth/url', (_req, res) => {
+  const clientId = process.env['PINTEREST_CLIENT_ID']?.trim();
+  const clientSecret = process.env['PINTEREST_CLIENT_SECRET']?.trim();
+  if (!clientId || !clientSecret) {
+    res.status(400).json({
+      configured: false,
+      error:
+        'Pinterest OAuth is not configured yet. Add PINTEREST_CLIENT_ID and PINTEREST_CLIENT_SECRET in Settings > Secrets.',
+    });
+    return;
+  }
+
+  const { state, nonce } = createOAuthState();
+  res.cookie(STATE_COOKIE_NAME, nonce, {
+    ...STATE_COOKIE_BASE,
+    maxAge: 10 * 60 * 1000,
+  });
+
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: getRedirectUri('/auth/callback'),
+    response_type: 'code',
+    scope: PINTEREST_SCOPE,
+    state,
+  });
+
+  res.json({ url: `${PINTEREST_AUTHORIZE_URL}?${params.toString()}` });
+});
+
+// 2. OAuth callback handler (with and without trailing slash)
+app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+  const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+  const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+  const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+  const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+  res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_BASE);
+
+  if (error || !code || !consumeOAuthState(state, stateNonce)) {
+    res
+      .status(400)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
+    return;
+  }
+
+  const clientId = process.env['PINTEREST_CLIENT_ID']?.trim() || '';
+  const clientSecret = process.env['PINTEREST_CLIENT_SECRET']?.trim() || '';
+  if (!clientId || !clientSecret) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'Pinterest OAuth secrets missing'));
+    return;
+  }
+
+  try {
+    const basicAuth = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+    const tokenResp = await fetch(PINTEREST_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: getRedirectUri('/auth/callback'),
+      }),
+    });
+
+    const tokenData = (await tokenResp.json()) as {
+      access_token?: string;
+      message?: string;
+      error?: string;
+    };
+
+    if (!tokenResp.ok || !tokenData.access_token) {
+      throw new Error(tokenData.message || tokenData.error || 'Token exchange failed');
+    }
+
+    const sessionId = crypto.randomBytes(32).toString('hex');
+    saveSessionToken(sessionId, tokenData.access_token);
+    res.cookie(SESSION_COOKIE_NAME, sessionId, {
+      ...BASE_COOKIE_OPTIONS,
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+    res.type('html').send(renderOAuthCallbackHtml(true));
+  } catch (err) {
+    console.error('Pinterest OAuth callback error:', err);
+    res
+      .status(500)
+      .type('html')
+      .send(renderOAuthCallbackHtml(false, 'Pinterest token exchange failed'));
+  }
+});
+
+// 3. Connection status
+app.get('/api/auth/status', (req, res) => {
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  res.json({
+    configured: isPinterestConfigured(),
+    connected: Boolean(getSessionToken(sid)),
+  });
+});
+
+// 4. Logout (enforces exact Origin header on cookie-authenticated mutation)
+app.post('/api/auth/logout', (req, res) => {
+  if (!isAllowedRequestOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Forbidden origin' });
+    return;
+  }
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  deleteSessionToken(sid);
+  res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+  res.json({ ok: true });
+});
+
+// 5. Fetch user's Pinterest boards
+app.get('/api/pinterest/boards', async (req, res) => {
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const accessToken = getSessionToken(sid);
+  if (!accessToken) {
+    res.status(401).json({ error: 'Not connected to Pinterest.' });
+    return;
+  }
+
+  try {
+    const apiRes = await fetch(`${PINTEREST_API_BASE}/boards?page_size=25`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    });
+
+    if (apiRes.status === 401) {
+      deleteSessionToken(sid);
+      res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+      res.status(401).json({ error: 'Pinterest session expired. Please reconnect.' });
+      return;
+    }
+
+    const payload = (await apiRes.json()) as {
+      items?: Array<Record<string, unknown>>;
+      message?: string;
+    };
+
+    if (!apiRes.ok) {
+      res.status(apiRes.status).json({
+        error: payload.message || 'Could not load Pinterest boards.',
+      });
+      return;
+    }
+
+    const items = (payload.items || [])
+      .filter((b) => typeof b['id'] === 'string' && typeof b['name'] === 'string')
+      .map((b) => {
+        const media = b['media'] as { image_cover_url?: unknown } | undefined;
+        return {
+          id: String(b['id']),
+          name: String(b['name']).slice(0, 120),
+          description: typeof b['description'] === 'string' ? b['description'].slice(0, 240) : '',
+          pinCount: typeof b['pin_count'] === 'number' ? b['pin_count'] : 0,
+          coverUrl: sanitizeHttpsUrl(media?.image_cover_url),
+        };
+      });
+
+    res.json({ items });
+  } catch (err) {
+    console.error('Pinterest boards proxy error:', err);
+    res.status(500).json({ error: 'Could not reach Pinterest right now.' });
+  }
+});
+
+// 6. Fetch user's Pinterest pins (all pins or by board)
+app.get('/api/pinterest/pins', async (req, res) => {
+  const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  const accessToken = getSessionToken(sid);
+  if (!accessToken) {
+    res.status(401).json({ error: 'Not connected to Pinterest.' });
+    return;
+  }
+
+  const rawBoardId = typeof req.query['boardId'] === 'string' ? req.query['boardId'].trim() : '';
+  if (rawBoardId && !/^[a-zA-Z0-9_-]{1,64}$/.test(rawBoardId)) {
+    res.status(400).json({ error: 'Invalid boardId parameter.' });
+    return;
+  }
+
+  const rawBookmark = typeof req.query['bookmark'] === 'string' ? req.query['bookmark'].trim() : '';
+  if (rawBookmark.length > 400) {
+    res.status(400).json({ error: 'Invalid bookmark parameter.' });
+    return;
+  }
+
+  const queryParams = new URLSearchParams({ page_size: '24' });
+  if (rawBookmark) queryParams.set('bookmark', rawBookmark);
+
+  const endpoint = rawBoardId
+    ? `${PINTEREST_API_BASE}/boards/${encodeURIComponent(rawBoardId)}/pins?${queryParams.toString()}`
+    : `${PINTEREST_API_BASE}/pins?${queryParams.toString()}`;
+
+  try {
+    const apiRes = await fetch(endpoint, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+    });
+
+    if (apiRes.status === 401) {
+      deleteSessionToken(sid);
+      res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+      res.status(401).json({ error: 'Pinterest session expired. Please reconnect.' });
+      return;
+    }
+
+    const payload = (await apiRes.json()) as {
+      items?: Array<Record<string, unknown>>;
+      bookmark?: string;
+      message?: string;
+    };
+
+    if (!apiRes.ok) {
+      res.status(apiRes.status).json({
+        error: payload.message || 'Could not load Pinterest pins.',
+      });
+      return;
+    }
+
+    const items = (payload.items || [])
+      .map((pin) => {
+        const imageUrl = pickPinImageUrl(pin);
+        if (!imageUrl) return null;
+        return {
+          id: typeof pin['id'] === 'string' ? pin['id'] : '',
+          title: typeof pin['title'] === 'string' ? pin['title'].trim().slice(0, 100) : '',
+          description:
+            typeof pin['description'] === 'string' ? pin['description'].trim().slice(0, 320) : '',
+          imageUrl,
+          boardId: typeof pin['board_id'] === 'string' ? pin['board_id'] : '',
+          link: sanitizeHttpsUrl(pin['link']),
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => Boolean(item && item.id));
+
+    res.json({
+      items,
+      bookmark: typeof payload.bookmark === 'string' ? payload.bookmark : null,
+    });
+  } catch (err) {
+    console.error('Pinterest pins proxy error:', err);
+    res.status(500).json({ error: 'Could not reach Pinterest right now.' });
+  }
+});
+
+// 7. Message & post moderation endpoint (deterministic rules + Gemini safety check)
+const moderateRateBuckets = new Map<string, number[]>();
+const MODERATE_WINDOW_MS = 60 * 1000;
+const MODERATE_MAX_PER_MIN = 40;
+const VALID_MODERATION_CONTEXTS = new Set<ModerationContext>([
+  'post',
+  'reply',
+  'direct_message',
+]);
+
+app.post('/api/moderate', async (req, res) => {
+  const originHeader = req.headers.origin;
+  if (originHeader) {
+    let sameHost = isAllowedRequestOrigin(originHeader);
+    if (!sameHost) {
+      try {
+        const originHost = new URL(originHeader).host;
+        const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+        sameHost = Boolean(reqHost && originHost === reqHost);
+      } catch {
+        sameHost = false;
+      }
+    }
+    if (!sameHost) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+  }
+
+  const clientIp = req.ip || 'unknown';
+  const now = Date.now();
+  const timestamps = (moderateRateBuckets.get(clientIp) || []).filter(
+    (t) => now - t < MODERATE_WINDOW_MS,
+  );
+  if (timestamps.length >= MODERATE_MAX_PER_MIN) {
+    res.status(429).json({ error: 'Too many moderation requests. Please wait a moment.' });
+    return;
+  }
+  timestamps.push(now);
+  moderateRateBuckets.set(clientIp, timestamps);
+  if (moderateRateBuckets.size > 2000) {
+    for (const [k, list] of moderateRateBuckets.entries()) {
+      if (list.every((t) => now - t >= MODERATE_WINDOW_MS)) {
+        moderateRateBuckets.delete(k);
+      }
+    }
+  }
+
+  const rawText = req.body?.text;
+  const rawContext = req.body?.context;
+  if (typeof rawText !== 'string' || rawText.length > 2500) {
+    res.status(400).json({ error: 'Invalid message text payload.' });
+    return;
+  }
+  const context: ModerationContext = VALID_MODERATION_CONTEXTS.has(rawContext)
+    ? rawContext
+    : 'post';
+
+  const verdict = await moderateUserText(rawText, context);
+  res.json(verdict);
+});
+
+// 8. Automatic @sweetenershop YouTube channel uploads feed (zero API key required)
+app.get('/api/youtube/uploads', async (req, res) => {
+  try {
+    const refresh = req.query['refresh'] === '1' || req.query['force'] === '1';
+    const items = await fetchYouTubeChannelUploads(refresh);
+    res.json({ items });
+  } catch (err) {
+    console.error('YouTube uploads sync error:', err);
+    res.status(500).json({ items: [], error: 'Could not reach YouTube channel feed.' });
+  }
+});
+
+// Ensure browsers holding a legacy PWA service worker or manifest drop them immediately
+app.get('/manifest.webmanifest', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.status(404).end();
+});
+
+app.get(['/sw.js', '/dev-sw.js'], (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.type('application/javascript');
+  const swDir = process.env['NODE_ENV'] === 'production' ? 'dist' : 'public';
+  res.sendFile(path.resolve(swDir, 'sw.js'));
+});
+
+async function startServer() {
+  const port = Number(process.env['PORT'] || 3000);
+  if (process.env['NODE_ENV'] !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve('dist');
+    app.use(express.static(distPath));
+    app.get(/.*/, (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+startServer();

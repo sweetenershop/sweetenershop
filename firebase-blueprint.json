@@ -1,0 +1,357 @@
+{
+  "entities": {
+    "Subliminal": {
+      "title": "Subliminal",
+      "description": "A published subliminal audio track in the @sweetenershop library with benefits and affirmation sheet.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[a-z0-9-]+$" },
+        "category": { "type": "string", "enum": ["face", "body", "mindset", "boosters"] },
+        "durationLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "youtubeUrl": { "type": "string", "maxLength": 300 },
+        "youtubeId": { "type": "string", "maxLength": 32 },
+        "thumbnailUrl": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "tagline": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "audioNote": { "type": "string", "maxLength": 200 },
+        "benefits": { "type": "array", "description": "Bounded list of up to 20 short benefit statements." },
+        "affirmations": { "type": "array", "description": "Bounded list of up to 60 positive affirmation lines." },
+        "featured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "slug", "category", "durationLabel", "youtubeUrl", "youtubeId", "thumbnailUrl", "tagline", "audioNote", "benefits", "affirmations", "featured", "createdAt", "updatedAt"]
+    },
+    "CustomRequest": {
+      "title": "CustomRequest",
+      "description": "A custom subliminal commission request submitted by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "packageTier": { "type": "string", "enum": ["free", "standard", "express", "deluxe", "free topic", "single focus", "deluxe bundle", "whispered solo"] },
+        "priceUsd": { "type": "number" },
+        "audioLayer": { "type": "string", "minLength": 1, "maxLength": 100, "description": "Preset audio bed (brown noise, soft rain, ambient music) or custom user-written audio bed." },
+        "perspective": { "type": "string", "enum": ["i am", "you are", "mixed"] },
+        "details": { "type": "string", "minLength": 0, "maxLength": 1500, "description": "Required for paid custom tiers (standard $5, express $10, deluxe $15); must be empty for free requests." },
+        "status": { "type": "string", "enum": ["pending", "scripting", "layering", "delivered", "cancelled"] },
+        "creatorNote": { "type": "string", "maxLength": 600 },
+        "deliveryUrl": { "type": "string", "maxLength": 300 },
+        "paymentReference": { "type": "string", "minLength": 0, "maxLength": 160, "description": "Optional PayPal email, username, or transaction note submitted by requester to match payment." },
+        "paymentVerified": { "type": "boolean", "description": "Admin-only flag marking a paid request as confirmed in PayPal." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "topic", "packageTier", "priceUsd", "audioLayer", "perspective", "details", "status", "creatorNote", "deliveryUrl", "createdAt", "updatedAt"]
+    },
+    "ShopSettings": {
+      "title": "ShopSettings",
+      "description": "Public PayPal.me handle and optional per-tier PayPal button URLs managed exclusively by the creator.",
+      "type": "object",
+      "properties": {
+        "paypalMeUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "singleFocusUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "whisperedSoloUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "deluxeBundleUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paypalMeUrl", "singleFocusUrl", "whisperedSoloUrl", "deluxeBundleUrl", "updatedAt"]
+    },
+    "CommunityResult": {
+      "title": "CommunityResult",
+      "description": "Public YouTube-Community-style manifestation result post with optional photo and reaction counter.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "alias": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorHandle": { "type": "string", "maxLength": 32 },
+        "authorAvatarUrl": { "type": "string", "description": "Optional https:// URL or compressed avatar data URL." },
+        "subliminalTitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["general", "face", "body", "mindset", "boosters"] },
+        "timeframe": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "story": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "hashtags": { "type": "array", "description": "Optional bounded list of up to 10 lowercase hashtag tokens." },
+        "imageUrl": { "type": "string", "description": "Optional attached result photo (https:// or compressed JPEG/PNG/WebP data URL)." },
+        "likesCount": { "type": "number" },
+        "approved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "alias", "subliminalTitle", "category", "timeframe", "story", "approved", "createdAt", "updatedAt"]
+    },
+    "ResultComment": {
+      "title": "ResultComment",
+      "description": "Community reply under a shared manifestation result post.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorHandle": { "type": "string", "maxLength": 32 },
+        "authorAvatarUrl": { "type": "string" },
+        "body": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "authorName", "authorHandle", "authorAvatarUrl", "body", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Publicly visible Instagram-style profile info (strictly separated from private PII like email).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "handle": { "type": "string", "minLength": 2, "maxLength": 30, "pattern": "^[a-z0-9._]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string" },
+        "websiteUrl": { "type": "string", "maxLength": 200 },
+        "followersCount": { "type": "number" },
+        "deactivated": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "handle", "displayName", "bio", "avatarUrl", "websiteUrl", "createdAt", "updatedAt"]
+    },
+    "PrivateProfile": {
+      "title": "PrivateProfile",
+      "description": "User's private account details and personal listening preferences (isolated PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "dailyGoalMinutes": { "type": "number" },
+        "reminderNote": { "type": "string", "maxLength": 200 },
+        "dailySubliminalIds": { "type": "array", "description": "Bounded list of up to 50 subliminal IDs chosen for the user's daily check-in routine." },
+        "listenCounts": { "type": "object", "description": "Map of subliminalId to total automatically tracked listen counts (up to 100 entries)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "displayName", "email", "dailyGoalMinutes", "reminderNote", "createdAt", "updatedAt"]
+    },
+    "Playlist": {
+      "title": "Playlist",
+      "description": "A user's curated subliminal listening playlist.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "subliminalIds": { "type": "array", "description": "Bounded list of up to 50 subliminal document IDs." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "description", "subliminalIds", "createdAt", "updatedAt"]
+    },
+    "RoutineLog": {
+      "title": "RoutineLog",
+      "description": "Daily subliminal listening completion log keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "completedIds": { "type": "array", "description": "Bounded list of up to 50 completed subliminal IDs for the day." },
+        "hydrated": { "type": "boolean" },
+        "listened": { "type": "boolean", "description": "Whether the user listened on this date (crossed off on the playlist calendar)." },
+        "intention": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dateKey", "completedIds", "hydrated", "intention", "createdAt", "updatedAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Private manifestation journal entry for scripting, gratitude, or reflections, with optional attached photos.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["scripting", "gratitude", "affirmations", "reflection"] },
+        "mood": { "type": "string", "maxLength": 40 },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "photoUrls": { "type": "array", "description": "Optional bounded list of up to 4 https:// image links or compressed JPEG/PNG/WebP data URLs attached to the entry." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "mood", "entryDate", "body", "createdAt", "updatedAt"]
+    },
+    "VisionItem": {
+      "title": "VisionItem",
+      "description": "A personal vision board card with caption, intention, and optional image URL.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "caption": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "intention": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "category": { "type": "string", "enum": ["face", "body", "mindset", "lifestyle"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "caption", "intention", "category", "imageUrl", "createdAt", "updatedAt"]
+    },
+    "GlowUpLog": {
+      "title": "GlowUpLog",
+      "description": "Private glow-up milestone log entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["face", "body", "mindset", "boosters"] },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "feeling": { "type": "string", "maxLength": 40 },
+        "milestoneNote": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "entryDate", "feeling", "milestoneNote", "createdAt", "updatedAt"]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "Directional follower/following edge between two verified user UIDs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct message thread between exactly two verified users, keyed by sorted participant UIDs.",
+      "type": "object",
+      "properties": {
+        "participantIds": { "type": "array", "description": "Sorted 2-element array of participant UIDs." },
+        "lastMessageText": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "lastSenderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participantIds", "lastMessageText", "lastSenderId", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Individual direct message inside a two-person conversation.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "body", "createdAt"]
+    },
+    "ModeratedUser": {
+      "title": "ModeratedUser",
+      "description": "Admin-managed account moderation restriction (suspended or removed from community messaging).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["suspended", "removed"] },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "status", "reason", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "User report or automated filter event for feed posts, replies, and direct messages.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "source": { "type": "string", "enum": ["user_report", "auto_filter"] },
+        "targetType": { "type": "string", "enum": ["post", "reply", "direct_message"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "parentId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "targetAuthorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetAuthorLabel": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "contentSnapshot": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "reason": { "type": "string", "enum": ["links_or_spam", "harassment_or_harm", "explicit_content", "medical_claims", "privacy_or_doxxing", "impersonation", "other"] },
+        "note": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "dismissed", "content_removed", "user_removed"] },
+        "resolutionNote": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterLabel", "source", "targetType", "targetId", "parentId", "targetAuthorId", "targetAuthorLabel", "contentSnapshot", "reason", "note", "status", "resolutionNote", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/subliminals/{subliminalId}": {
+      "schema": { "$ref": "#/entities/Subliminal" },
+      "description": "Public catalog of sweetener YouTube subliminals with benefits and affirmations."
+    },
+    "/customRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CustomRequest" },
+      "description": "Custom subliminal orders scoped to requester ownerId or verified admin."
+    },
+    "/shopSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/ShopSettings" },
+      "description": "Public PayPal checkout link settings managed by verified admin only."
+    },
+    "/communityResults/{resultId}": {
+      "schema": { "$ref": "#/entities/CommunityResult" },
+      "description": "Publicly shared positive results archive with no PII."
+    },
+    "/communityResults/{resultId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ResultComment" },
+      "description": "Public community replies on shared result posts."
+    },
+    "/publicProfiles/{profileUid}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public Instagram-style creator and listener profiles without PII."
+    },
+    "/publicProfiles/{profileUid}/followers/{followerUid}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Verified followers of a public profile."
+    },
+    "/publicProfiles/{followerUid}/following/{targetUid}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "Verified accounts followed by this public profile."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-on-1 direct message conversations scoped strictly to the two participants."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private direct messages inside a conversation, scoped to its two participants."
+    },
+    "/moderatedUsers/{userId}": {
+      "schema": { "$ref": "#/entities/ModeratedUser" },
+      "description": "Admin-managed user suspensions and removals enforced across feed, replies, and direct messages."
+    },
+    "/moderationReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "User-submitted reports and automated moderation flags reviewed by the creator."
+    },
+    "/users/{userId}/privateProfile/{profileId}": {
+      "schema": { "$ref": "#/entities/PrivateProfile" },
+      "description": "Owner-isolated private account info and listening goals."
+    },
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "Owner-isolated saved listening playlists."
+    },
+    "/users/{userId}/routineLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/RoutineLog" },
+      "description": "Owner-isolated daily listening completion logs."
+    },
+    "/users/{userId}/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Owner-isolated private manifestation journal entries."
+    },
+    "/users/{userId}/visionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/VisionItem" },
+      "description": "Owner-isolated personal vision board cards."
+    },
+    "/users/{userId}/glowUpLogs/{logId}": {
+      "schema": { "$ref": "#/entities/GlowUpLog" },
+      "description": "Owner-isolated private glow-up progress log."
+    }
+  }
+}
