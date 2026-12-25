@@ -156,7 +156,6 @@ export default function App() {
   const [privateProfileLoaded, setPrivateProfileLoaded] = useState(false);
   const [privacyPolicyAccepted, setPrivacyPolicyAccepted] = useState(false);
   const pageShellRef = useRef<HTMLDivElement | null>(null);
-  const [sessionPlayedIds, setSessionPlayedIds] = useState<Set<string>>(() => new Set());
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
   const [visionItems, setVisionItems] = useState<VisionItem[]>([]);
   const [glowUpLogs, setGlowUpLogs] = useState<GlowUpLog[]>([]);
@@ -1449,11 +1448,6 @@ export default function App() {
 
   async function handleRecordListen(subliminalId: string) {
     if (!uid) return;
-    setSessionPlayedIds((prev) => {
-      const next = new Set(prev);
-      next.add(subliminalId);
-      return next;
-    });
     const baseCounts = listenCountsRef.current;
     const current = typeof baseCounts[subliminalId] === 'number' ? baseCounts[subliminalId] : 0;
     const nextCounts: Record<string, number> = {
@@ -1491,8 +1485,6 @@ export default function App() {
   }
 
   async function handleToggleCompletedToday(subliminalId: string) {
-    const existing = routineLogs.find((log) => log.dateKey === todayKey);
-    const alreadyChecked = existing?.completedIds.includes(subliminalId) || false;
     await upsertRoutineDay(todayKey, (prev) => {
       const current = prev?.completedIds || [];
       const exists = current.includes(subliminalId);
@@ -1506,9 +1498,6 @@ export default function App() {
         intention: prev?.intention || '',
       };
     });
-    if (!alreadyChecked && !sessionPlayedIds.has(subliminalId)) {
-      await handleRecordListen(subliminalId);
-    }
     pushToast('daily check-in updated.');
   }
 
@@ -3385,7 +3374,6 @@ export default function App() {
             listenCounts={listenCounts}
             onRequireSignIn={() => void handleSignIn()}
             onSelectSubliminal={setSelectedSubliminal}
-            onRecordListen={handleRecordListen}
             onToggleDailySubliminal={handleToggleDailySubliminal}
             onSetDailySubliminals={handleSetDailySubliminals}
             onCreatePlaylist={(name, desc) => handleCreatePlaylist(name, desc)}
@@ -3526,6 +3514,7 @@ export default function App() {
         onToggleTrackInPlaylist={handleToggleTrackInPlaylist}
         onCreateQuickPlaylist={(name, id) => handleCreatePlaylist(name, '', id)}
         onToggleCompletedToday={handleToggleCompletedToday}
+        onRecordListen={handleRecordListen}
         onCopySuccess={() => pushToast('affirmation sheet copied.')}
         onEditInStudio={(item) => {
           setSelectedSubliminal(null);

@@ -20,6 +20,11 @@ import {
   YOUTUBE_CHANNEL_URL,
   type Subliminal,
 } from '../types';
+import {
+  hasCompletedRealPlay,
+  loadYouTubeIframeApi,
+  type YTPlayerInstance,
+} from '../lib/youtubePlayer';
 
 export interface ActivePlaylistQueue {
   id: string;
@@ -45,42 +50,6 @@ interface PlaylistPlayerModalProps {
 
 type RepeatMode = 'off' | 'all' | 'one';
 
-interface YTPlayerInstance {
-  loadVideoById: (videoId: string) => void;
-  cueVideoById: (videoId: string) => void;
-  playVideo: () => void;
-  destroy: () => void;
-}
-
-interface YTNamespace {
-  Player: new (
-    element: HTMLElement | string,
-    config: {
-      videoId: string;
-      width?: string | number;
-      height?: string | number;
-      host?: string;
-      playerVars?: Record<string, string | number>;
-      events?: {
-        onReady?: (event: { target: YTPlayerInstance }) => void;
-        onStateChange?: (event: { data: number }) => void;
-        onError?: () => void;
-      };
-    },
-  ) => YTPlayerInstance;
-  PlayerState?: {
-    ENDED: number;
-    PLAYING: number;
-  };
-}
-
-declare global {
-  interface Window {
-    YT?: YTNamespace;
-    onYouTubeIframeAPIReady?: (() => void) | undefined;
-  }
-}
-
 function getValidYouTubeId(track: Subliminal): string {
   if (/^[a-zA-Z0-9_-]{11}$/.test(track.youtubeId)) {
     return track.youtubeId;
@@ -97,54 +66,6 @@ function getTrackThumbnail(track: Subliminal, videoId: string): string {
     return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
   }
   return '';
-}
-
-let ytApiPromise: Promise<YTNamespace> | null = null;
-
-function loadYouTubeIframeApi(): Promise<YTNamespace> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('Window unavailable'));
-  }
-  if (window.YT?.Player) {
-    return Promise.resolve(window.YT);
-  }
-  if (ytApiPromise) return ytApiPromise;
-
-  ytApiPromise = new Promise<YTNamespace>((resolve, reject) => {
-    const timeoutId = window.setTimeout(() => {
-      ytApiPromise = null;
-      reject(new Error('YouTube IFrame API timed out'));
-    }, 8000);
-
-    const prevCallback = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      window.clearTimeout(timeoutId);
-      if (typeof prevCallback === 'function') prevCallback();
-      if (window.YT?.Player) {
-        resolve(window.YT);
-      } else {
-        ytApiPromise = null;
-        reject(new Error('YouTube API failed to initialize'));
-      }
-    };
-
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://www.youtube.com/iframe_api"]',
-    );
-    if (!existing) {
-      const script = document.createElement('script');
-      script.src = 'https://www.youtube.com/iframe_api';
-      script.async = true;
-      script.onerror = () => {
-        window.clearTimeout(timeoutId);
-        ytApiPromise = null;
-        reject(new Error('Could not load YouTube IFrame API'));
-      };
-      document.head.appendChild(script);
-    }
-  });
-
-  return ytApiPromise;
 }
 
 export function PlaylistPlayerModal({
@@ -178,7 +99,10 @@ export function PlaylistPlayerModal({
   } | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const loadedVideoIdRef = useRef<string>('');
-  const lastRecordedTrackKeyRef = useRef<string>('');
+  const playStartedAtRef = useRef<number | null>(null);
+  const accumulatedPlayMsRef = useRef(0);
+  const onRecordListenRef = useRef(onRecordListen);
+  onRecordListenRef.current = onRecordListen;
   const tracksRef = useRef<Subliminal[]>([]);
   const indexRef = useRef(0);
   const repeatRef = useRef<RepeatMode>('all');
@@ -205,12 +129,15 @@ export function PlaylistPlayerModal({
   // Reset queue index when a new playlist or starting track is opened
   useEffect(() => {
     if (!queue) {
-      lastRecordedTrackKeyRef.current = '';
+      playStartedAtRef.current = null;
+      accumulatedPlayMsRef.current = 0;
       loadedVideoIdRef.current = '';
       setShowPipHint(false);
       return;
     }
     const safeIndex = Math.max(0, Math.min(queue.initialIndex, Math.max(0, queue.tracks.length - 1)));
+    playStartedAtRef.current = null;
+    accumulatedPlayMsRef.current = 0;
     setCurrentIndex(safeIndex);
     setPlayerFallback(false);
     setStatusMessage('');
@@ -305,14 +232,11 @@ export function PlaylistPlayerModal({
     }
   }, []);
 
-  // Automatically record a listen once per queue-track transition
+  // Reset playback timer whenever track changes so skipping never carries over elapsed time
   useEffect(() => {
-    if (!queue || !currentTrack) return;
-    const key = `${queue.id}:${currentIndex}:${currentTrack.id}`;
-    if (lastRecordedTrackKeyRef.current === key) return;
-    lastRecordedTrackKeyRef.current = key;
-    void onRecordListen(currentTrack.id);
-  }, [queue, currentIndex, currentTrack, onRecordListen]);
+    playStartedAtRef.current = null;
+    accumulatedPlayMsRef.current = 0;
+  }, [queue?.id, currentIndex, currentTrack?.id]);
 
   // Escape minimizes to PiP when expanded (so video keeps playing) or closes when already minimized
   useEffect(() => {
@@ -375,9 +299,29 @@ export function PlaylistPlayerModal({
               }
             },
             onStateChange: (event) => {
-              // YT.PlayerState.ENDED === 0
-              if (event.data === 0) {
-                handleNext(true);
+              // YT.PlayerState: ENDED = 0, PLAYING = 1
+              if (event.data === 1) {
+                if (playStartedAtRef.current === null) {
+                  playStartedAtRef.current = Date.now();
+                }
+              } else {
+                if (playStartedAtRef.current !== null) {
+                  accumulatedPlayMsRef.current += Math.max(0, Date.now() - playStartedAtRef.current);
+                  playStartedAtRef.current = null;
+                }
+                if (event.data === 0) {
+                  const finishedTrack = tracksRef.current[indexRef.current];
+                  const playedMs = accumulatedPlayMsRef.current;
+                  accumulatedPlayMsRef.current = 0;
+                  const durationSeconds =
+                    typeof event.target?.getDuration === 'function'
+                      ? event.target.getDuration()
+                      : 0;
+                  if (finishedTrack && hasCompletedRealPlay(playedMs, durationSeconds)) {
+                    void onRecordListenRef.current(finishedTrack.id);
+                  }
+                  handleNext(true);
+                }
               }
             },
             onError: () => {

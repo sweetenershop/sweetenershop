@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -21,6 +21,11 @@ import {
   type Playlist,
   type Subliminal,
 } from '../types';
+import {
+  hasCompletedRealPlay,
+  loadYouTubeIframeApi,
+  type YTPlayerInstance,
+} from '../lib/youtubePlayer';
 import { FeatherImage } from './FeatherImage';
 
 interface SubliminalDrawerProps {
@@ -34,6 +39,7 @@ interface SubliminalDrawerProps {
   onToggleTrackInPlaylist: (playlistId: string, subliminalId: string) => Promise<void>;
   onCreateQuickPlaylist: (name: string, subliminalId: string) => Promise<void>;
   onToggleCompletedToday: (subliminalId: string) => Promise<void>;
+  onRecordListen?: (subliminalId: string) => Promise<void>;
   onCopySuccess: () => void;
   onEditInStudio?: (subliminal: Subliminal) => void;
 }
@@ -51,6 +57,7 @@ export function SubliminalDrawer({
   onToggleTrackInPlaylist,
   onCreateQuickPlaylist,
   onToggleCompletedToday,
+  onRecordListen,
   onCopySuccess,
   onEditInStudio,
 }: SubliminalDrawerProps) {
@@ -59,12 +66,27 @@ export function SubliminalDrawer({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [playerFallback, setPlayerFallback] = useState(false);
+
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<YTPlayerInstance | null>(null);
+  const playStartedAtRef = useRef<number | null>(null);
+  const accumulatedPlayMsRef = useRef(0);
+  const onRecordListenRef = useRef(onRecordListen);
+  onRecordListenRef.current = onRecordListen;
+  const isSignedInRef = useRef(isSignedIn);
+  isSignedInRef.current = isSignedIn;
+
+  const hasValidEmbed = Boolean(subliminal && /^[a-zA-Z0-9_-]{11}$/.test(subliminal.youtubeId));
 
   useEffect(() => {
     setActiveTab('benefits');
     setPlaylistMenuOpen(false);
     setNewPlaylistName('');
     setCopied(false);
+    setPlayerFallback(false);
+    playStartedAtRef.current = null;
+    accumulatedPlayMsRef.current = 0;
   }, [subliminal?.id]);
 
   useEffect(() => {
@@ -76,10 +98,96 @@ export function SubliminalDrawer({
     return () => window.removeEventListener('keydown', handleKey);
   }, [subliminal, onClose]);
 
+  useEffect(() => {
+    if (!subliminal || !hasValidEmbed || playerFallback) return;
+
+    const trackId = subliminal.id;
+    const videoId = subliminal.youtubeId;
+    const mountNode = playerHostRef.current;
+    if (!mountNode) return;
+
+    let cancelled = false;
+    playStartedAtRef.current = null;
+    accumulatedPlayMsRef.current = 0;
+
+    void loadYouTubeIframeApi()
+      .then((YT) => {
+        if (cancelled || !playerHostRef.current) return;
+        const inner = document.createElement('div');
+        playerHostRef.current.innerHTML = '';
+        playerHostRef.current.appendChild(inner);
+
+        playerRef.current = new YT.Player(inner, {
+          videoId,
+          width: '100%',
+          height: '100%',
+          host: 'https://www.youtube-nocookie.com',
+          playerVars: {
+            rel: 0,
+            modestbranding: 1,
+            playsinline: 1,
+          },
+          events: {
+            onStateChange: (event) => {
+              // YT.PlayerState: ENDED = 0, PLAYING = 1
+              if (event.data === 1) {
+                if (playStartedAtRef.current === null) {
+                  playStartedAtRef.current = Date.now();
+                }
+              } else {
+                if (playStartedAtRef.current !== null) {
+                  accumulatedPlayMsRef.current += Math.max(0, Date.now() - playStartedAtRef.current);
+                  playStartedAtRef.current = null;
+                }
+                if (event.data === 0) {
+                  const playedMs = accumulatedPlayMsRef.current;
+                  accumulatedPlayMsRef.current = 0;
+                  const durationSeconds =
+                    typeof event.target?.getDuration === 'function'
+                      ? event.target.getDuration()
+                      : 0;
+                  if (
+                    isSignedInRef.current &&
+                    onRecordListenRef.current &&
+                    hasCompletedRealPlay(playedMs, durationSeconds)
+                  ) {
+                    void onRecordListenRef.current(trackId);
+                  }
+                }
+              }
+            },
+            onError: () => {
+              if (!cancelled) {
+                setPlayerFallback(true);
+              }
+            },
+          },
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPlayerFallback(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      playStartedAtRef.current = null;
+      accumulatedPlayMsRef.current = 0;
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // Ignore teardown errors
+        }
+        playerRef.current = null;
+      }
+    };
+  }, [subliminal?.id, subliminal?.youtubeId, hasValidEmbed, playerFallback]);
+
   if (!subliminal) return null;
 
   const isCompletedToday = completedTodayIds.includes(subliminal.id);
-  const hasValidEmbed = /^[a-zA-Z0-9_-]{11}$/.test(subliminal.youtubeId);
 
   async function handleCopyAffirmations() {
     if (!subliminal) return;
@@ -157,13 +265,20 @@ export function SubliminalDrawer({
         <div className="bg-white border-b border-[#E8E8EA] p-6">
           {hasValidEmbed ? (
             <div className="aspect-video w-full bg-[#F2F2F3] overflow-hidden border border-[#E8E8EA]">
-              <iframe
-                title={subliminal.title}
-                src={`https://www.youtube-nocookie.com/embed/${subliminal.youtubeId}?rel=0&modestbranding=1`}
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-                className="w-full h-full"
-              />
+              {playerFallback ? (
+                <iframe
+                  title={subliminal.title}
+                  src={`https://www.youtube-nocookie.com/embed/${subliminal.youtubeId}?rel=0&modestbranding=1`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                  className="w-full h-full"
+                />
+              ) : (
+                <div
+                  ref={playerHostRef}
+                  className="w-full h-full [&>iframe]:w-full [&>iframe]:h-full"
+                />
+              )}
             </div>
           ) : (
             <div className="relative border border-[#E8E8EA] bg-white">

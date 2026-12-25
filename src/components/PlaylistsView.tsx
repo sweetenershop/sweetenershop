@@ -42,7 +42,6 @@ interface PlaylistsViewProps {
   listenCounts: Record<string, number>;
   onRequireSignIn: () => void;
   onSelectSubliminal: (subliminal: Subliminal) => void;
-  onRecordListen: (subliminalId: string) => Promise<void>;
   onToggleDailySubliminal: (subliminalId: string) => Promise<void>;
   onSetDailySubliminals: (subliminalIds: string[]) => Promise<void>;
   onCreatePlaylist: (name: string, description: string) => Promise<void>;
@@ -159,7 +158,6 @@ export function PlaylistsView({
   listenCounts,
   onRequireSignIn,
   onSelectSubliminal,
-  onRecordListen,
   onToggleDailySubliminal,
   onSetDailySubliminals,
   onCreatePlaylist,
@@ -298,7 +296,6 @@ export function PlaylistsView({
   );
 
   function handlePlayTrack(track: Subliminal) {
-    void onRecordListen(track.id);
     onSelectSubliminal(track);
   }
 
@@ -822,8 +819,8 @@ export function PlaylistsView({
         <div className="space-y-1">
           <h2 className="font-serif text-3xl text-[var(--pl-ink)]">listen tracker</h2>
           <p className="text-sm text-[var(--pl-muted)]">
-            automatically tracks how many times you&rsquo;ve listened whenever you play a subliminal
-            on this page or check it off for the day.
+            automatically tracks how many times you&rsquo;ve finished listening to a subliminal in
+            the player.
           </p>
         </div>
 
@@ -854,7 +851,7 @@ export function PlaylistsView({
                   <button
                     type="button"
                     onClick={() => handlePlayTrack(track)}
-                    aria-label={`play and log ${track.title}`}
+                    aria-label={`play ${track.title}`}
                     className="p-2 text-[var(--pl-muted)] hover:text-[var(--pl-ink)] hover:bg-[var(--pl-soft)] transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
