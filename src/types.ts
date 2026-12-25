@@ -501,6 +501,7 @@ export interface PublicProfile {
   websiteUrl: string;
   followersCount?: number;
   totalListens?: number;
+  listeningDaysCount?: number;
   isCreator?: boolean;
   deactivated?: boolean;
   createdAt?: Timestamp | null;
@@ -566,6 +567,64 @@ export function getTotalListens(listenCounts: Record<string, number>): number {
     }
   }
   return total;
+}
+
+export function getListeningDaysCount(logs: RoutineLog[]): number {
+  const dates = new Set<string>();
+  for (const log of logs) {
+    if (isRoutineDayListened(log) && log.dateKey) {
+      dates.add(log.dateKey);
+    }
+  }
+  return dates.size;
+}
+
+export const LISTEN_MILESTONE_STEP = 500;
+export const DAY_MILESTONE_BASE = [15, 30, 60, 90, 120, 180, 270, 365];
+
+export function getEarnedListenMilestones(totalListens: number): number[] {
+  const clean = Math.max(0, Math.floor(totalListens));
+  const earned: number[] = [];
+  for (let m = LISTEN_MILESTONE_STEP; m <= clean && earned.length < 100; m += LISTEN_MILESTONE_STEP) {
+    earned.push(m);
+  }
+  return earned;
+}
+
+export function getNextListenMilestone(totalListens: number): number {
+  const clean = Math.max(0, Math.floor(totalListens));
+  return (Math.floor(clean / LISTEN_MILESTONE_STEP) + 1) * LISTEN_MILESTONE_STEP;
+}
+
+export function formatListenMilestoneShort(count: number): string {
+  if (count >= 1000) {
+    const k = count / 1000;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  }
+  return String(count);
+}
+
+export function getEarnedDayMilestones(listeningDays: number): number[] {
+  const clean = Math.max(0, Math.floor(listeningDays));
+  const earned: number[] = [];
+  for (const m of DAY_MILESTONE_BASE) {
+    if (clean >= m) earned.push(m);
+  }
+  if (clean >= 450) {
+    for (let m = 450; m <= clean && earned.length < 100; m += 90) {
+      earned.push(m);
+    }
+  }
+  return earned;
+}
+
+export function getNextDayMilestone(listeningDays: number): number {
+  const clean = Math.max(0, Math.floor(listeningDays));
+  for (const m of DAY_MILESTONE_BASE) {
+    if (clean < m) return m;
+  }
+  if (clean < 450) return 450;
+  return (Math.floor((clean - 450) / 90) + 1) * 90 + 450;
 }
 
 export function computeListenLeaderboard(profilesByUid: Record<string, PublicProfile>): {

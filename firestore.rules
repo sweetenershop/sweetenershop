@@ -214,7 +214,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'handle', 'displayName', 'bio',
-          'avatarUrl', 'websiteUrl', 'followersCount', 'totalListens', 'isCreator', 'deactivated', 'createdAt', 'updatedAt'
+          'avatarUrl', 'websiteUrl', 'followersCount', 'totalListens', 'listeningDaysCount', 'isCreator', 'deactivated', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 30
@@ -225,6 +225,7 @@ service cloud.firestore {
         && isValidOptionalUrl(data.websiteUrl, 200)
         && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0))
         && (!('totalListens' in data) || (data.totalListens is int && data.totalListens >= 0))
+        && (!('listeningDaysCount' in data) || (data.listeningDaysCount is int && data.listeningDaysCount >= 0))
         && (!('isCreator' in data) || data.isCreator is bool)
         && (!('deactivated' in data) || data.deactivated is bool)
         && data.createdAt is timestamp
@@ -757,6 +758,7 @@ service cloud.firestore {
         && isValidPublicProfile(incoming(), profileUid)
         && (!('followersCount' in incoming()) || incoming().followersCount == 0)
         && (!('totalListens' in incoming()) || incoming().totalListens == 0)
+        && (!('listeningDaysCount' in incoming()) || incoming().listeningDaysCount == 0)
         && (!('isCreator' in incoming()) || incoming().isCreator == false || isAdmin())
         && (incoming().handle != 'sweetenershop' || isAdmin())
         && (!('deactivated' in incoming()) || incoming().deactivated == false)
@@ -773,10 +775,10 @@ service cloud.firestore {
             && (incoming().handle != 'sweetenershop' || isAdmin())
             && (
               (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'isCreator', 'deactivated', 'updatedAt'
+                'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'listeningDaysCount', 'isCreator', 'deactivated', 'updatedAt'
               ])) ||
               (!isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-                'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'deactivated', 'updatedAt'
+                'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'listeningDaysCount', 'deactivated', 'updatedAt'
               ]))
             )) ||
           (request.auth.uid != profileUid

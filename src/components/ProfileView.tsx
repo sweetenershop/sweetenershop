@@ -2,8 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
   Flag,
   Grid3X3,
+  Headphones,
   ImagePlus,
   LayoutList,
   ListMusic,
@@ -29,7 +33,13 @@ import {
   FIELD_LIMITS,
   formatHandle,
   formatJoinedMonthYear,
+  formatListenMilestoneShort,
   formatMonthKeyLabel,
+  getEarnedDayMilestones,
+  getEarnedListenMilestones,
+  getListeningDaysCount,
+  getNextDayMilestone,
+  getNextListenMilestone,
   getPostHashtags,
   getTotalListens,
   isCreatorProfile,
@@ -183,6 +193,12 @@ export function ProfileView({
   const [followerUids, setFollowerUids] = useState<string[]>([]);
   const [followingUids, setFollowingUids] = useState<string[]>([]);
   const [followListModal, setFollowListModal] = useState<'followers' | 'following' | null>(null);
+  const [resultsStoryIndex, setResultsStoryIndex] = useState<number | null>(null);
+  const [activeMilestoneStory, setActiveMilestoneStory] = useState<{
+    kind: 'listens' | 'days';
+    target: number;
+    unlocked: boolean;
+  } | null>(null);
 
   // Edit profile form (zero external links)
   const [handleInput, setHandleInput] = useState('');
@@ -259,6 +275,51 @@ export function ProfileView({
   const resolvedFollowingCount = isOwnProfile ? followingIds.size : followingUids.length;
 
   const streakDays = useMemo(() => computeStreak(routineLogs), [routineLogs]);
+  const localListeningDays = useMemo(() => getListeningDaysCount(routineLogs), [routineLogs]);
+  const resolvedListeningDays = isOwnProfile
+    ? Math.max(localListeningDays, viewedProfile?.listeningDaysCount ?? 0)
+    : Math.max(0, Math.floor(viewedProfile?.listeningDaysCount ?? 0));
+
+  const earnedListenMilestones = useMemo(
+    () => getEarnedListenMilestones(resolvedTotalListens),
+    [resolvedTotalListens],
+  );
+  const nextListenMilestone = useMemo(
+    () => getNextListenMilestone(resolvedTotalListens),
+    [resolvedTotalListens],
+  );
+  const earnedDayMilestones = useMemo(
+    () => getEarnedDayMilestones(resolvedListeningDays),
+    [resolvedListeningDays],
+  );
+  const nextDayMilestone = useMemo(
+    () => getNextDayMilestone(resolvedListeningDays),
+    [resolvedListeningDays],
+  );
+
+  useEffect(() => {
+    setResultsStoryIndex(null);
+    setActiveMilestoneStory(null);
+  }, [targetUid]);
+
+  useEffect(() => {
+    if (resultsStoryIndex === null) return;
+    function handleKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setResultsStoryIndex(null);
+      } else if (event.key === 'ArrowRight' && userPosts.length > 0) {
+        setResultsStoryIndex((prev) =>
+          prev === null ? null : (prev + 1) % userPosts.length,
+        );
+      } else if (event.key === 'ArrowLeft' && userPosts.length > 0) {
+        setResultsStoryIndex((prev) =>
+          prev === null ? null : (prev - 1 + userPosts.length) % userPosts.length,
+        );
+      }
+    }
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [resultsStoryIndex, userPosts.length]);
 
   const actionButtonsBar = (
     <div className="flex items-center justify-center gap-2.5">
@@ -748,61 +809,130 @@ export function ProfileView({
           </div>
         </header>
 
-        {/* Instagram-style Highlights strip (own profile playlists + routine) */}
-        {isOwnProfile && (
-          <section
-            aria-label="routine and playlist highlights"
-            className="flex items-start gap-5 overflow-x-auto pb-2"
+        {/* Instagram-style Milestones & Results Story Highlights */}
+        <section
+          aria-label="milestones and results highlights"
+          className="flex items-start gap-5 overflow-x-auto pb-2"
+        >
+          {/* 1. Posted Results Story Highlight */}
+          <button
+            type="button"
+            onClick={() => setResultsStoryIndex(0)}
+            className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer"
           >
+            <div
+              className={`w-16 h-16 rounded-full border bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors ${
+                userPosts.length > 0
+                  ? 'border-[#D6A586] group-hover:border-[#E8DCE0]'
+                  : 'border-[#6F4B3B]/60 group-hover:border-[#D6A586]'
+              }`}
+            >
+              <div className="w-full h-full rounded-full bg-[#2A2E2B] flex items-center justify-center font-serif italic text-base text-[#E8DCE0] group-hover:text-[#D6A586] tabular-nums">
+                {userPosts.length}
+              </div>
+            </div>
+            <span className="text-[11px] text-[#C7B6D4] group-hover:text-[#E8DCE0] max-w-[78px] truncate">
+              results
+            </span>
+          </button>
+
+          {/* 2. Earned Listen Milestones (500, 1000, 1500, 2000...) */}
+          {earnedListenMilestones.map((milestone) => (
             <button
+              key={`listen-ms-${milestone}`}
               type="button"
-              onClick={() => onNavigate('playlists')}
+              onClick={() =>
+                setActiveMilestoneStory({
+                  kind: 'listens',
+                  target: milestone,
+                  unlocked: true,
+                })
+              }
               className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer"
             >
-              <div className="w-16 h-16 rounded-full border border-[#6F4B3B]/70 group-hover:border-[#D6A586] bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
+              <div className="w-16 h-16 rounded-full border border-[#F3CF7A]/80 group-hover:border-[#F3CF7A] bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
+                <div className="w-full h-full rounded-full bg-[#2A2E2B] flex items-center justify-center font-serif italic text-base text-[#F3CF7A] tabular-nums">
+                  {formatListenMilestoneShort(milestone)}
+                </div>
+              </div>
+              <span className="text-[11px] text-[#C7B6D4] group-hover:text-[#E8DCE0] max-w-[84px] truncate tabular-nums">
+                {milestone.toLocaleString()} listens
+              </span>
+            </button>
+          ))}
+
+          {/* 3. Earned Days Listened Milestones (15, 30, 60, 90...) */}
+          {earnedDayMilestones.map((daysMilestone) => (
+            <button
+              key={`days-ms-${daysMilestone}`}
+              type="button"
+              onClick={() =>
+                setActiveMilestoneStory({
+                  kind: 'days',
+                  target: daysMilestone,
+                  unlocked: true,
+                })
+              }
+              className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer"
+            >
+              <div className="w-16 h-16 rounded-full border border-[#C7B6D4]/80 group-hover:border-[#D6A586] bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
                 <div className="w-full h-full rounded-full bg-[#2A2E2B] flex items-center justify-center font-serif italic text-base text-[#D6A586] tabular-nums">
-                  {streakDays}d
+                  {daysMilestone}d
                 </div>
               </div>
-              <span className="text-[11px] text-[#C7B6D4] group-hover:text-[#E8DCE0] max-w-[72px] truncate">
-                daily routine
+              <span className="text-[11px] text-[#C7B6D4] group-hover:text-[#E8DCE0] max-w-[78px] truncate tabular-nums">
+                {daysMilestone} days
               </span>
             </button>
+          ))}
 
-            <button
-              type="button"
-              onClick={() => onNavigate('journal')}
-              className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer"
-            >
-              <div className="w-16 h-16 rounded-full border border-[#6F4B3B]/70 group-hover:border-[#D6A586] bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
-                <div className="w-full h-full rounded-full bg-[#2A2E2B] flex items-center justify-center font-serif italic text-base text-[#C7B6D4] group-hover:text-[#D6A586] tabular-nums">
-                  {visionItems.length}
-                </div>
-              </div>
-              <span className="text-[11px] text-[#C7B6D4] group-hover:text-[#E8DCE0] max-w-[72px] truncate">
-                vision
-              </span>
-            </button>
-
-            {playlists.slice(0, 6).map((playlist) => (
+          {/* Next Upcoming Milestones Preview (own profile) */}
+          {isOwnProfile && (
+            <>
               <button
-                key={playlist.id}
                 type="button"
-                onClick={() => onNavigate('playlists')}
-                className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer"
+                onClick={() =>
+                  setActiveMilestoneStory({
+                    kind: 'listens',
+                    target: nextListenMilestone,
+                    unlocked: false,
+                  })
+                }
+                className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer opacity-80 hover:opacity-100 transition-opacity"
               >
-                <div className="w-16 h-16 rounded-full border border-[#6F4B3B]/70 group-hover:border-[#D6A586] bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
-                  <div className="w-full h-full rounded-full bg-[#2A2E2B] flex items-center justify-center font-serif italic text-lg text-[#E8DCE0] group-hover:text-[#D6A586]">
-                    {playlist.name.slice(0, 1).toLowerCase()}
+                <div className="w-16 h-16 rounded-full border border-dashed border-[#6F4B3B]/75 group-hover:border-[#F3CF7A]/80 bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
+                  <div className="w-full h-full rounded-full bg-[#2A2E2B]/65 flex items-center justify-center font-serif italic text-sm text-[#B4A4C9] group-hover:text-[#F3CF7A] tabular-nums">
+                    {formatListenMilestoneShort(nextListenMilestone)}
                   </div>
                 </div>
-                <span className="text-[11px] text-[#C7B6D4] group-hover:text-[#E8DCE0] max-w-[72px] truncate">
-                  {playlist.name.toLowerCase()}
+                <span className="text-[11px] text-[#B4A4C9] group-hover:text-[#E8DCE0] max-w-[84px] truncate tabular-nums">
+                  next · {nextListenMilestone.toLocaleString()}
                 </span>
               </button>
-            ))}
-          </section>
-        )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveMilestoneStory({
+                    kind: 'days',
+                    target: nextDayMilestone,
+                    unlocked: false,
+                  })
+                }
+                className="flex flex-col items-center gap-2 shrink-0 group cursor-pointer opacity-80 hover:opacity-100 transition-opacity"
+              >
+                <div className="w-16 h-16 rounded-full border border-dashed border-[#6F4B3B]/75 group-hover:border-[#D6A586]/80 bg-[#1D1C1A] p-1 flex items-center justify-center transition-colors">
+                  <div className="w-full h-full rounded-full bg-[#2A2E2B]/65 flex items-center justify-center font-serif italic text-sm text-[#B4A4C9] group-hover:text-[#D6A586] tabular-nums">
+                    {nextDayMilestone}d
+                  </div>
+                </div>
+                <span className="text-[11px] text-[#B4A4C9] group-hover:text-[#E8DCE0] max-w-[78px] truncate tabular-nums">
+                  next · {nextDayMilestone}d
+                </span>
+              </button>
+            </>
+          )}
+        </section>
 
         {/* Instagram-style top-line tab switcher */}
         <div className="border-t border-[#6F4B3B]/45">
@@ -1466,6 +1596,345 @@ export function ProfileView({
         onShareResult={onShareResult}
         onUpdateResult={onUpdateResult}
       />
+
+      {/* Story-style Results Reader Modal */}
+      {resultsStoryIndex !== null && (
+        <div
+          className="fixed inset-0 z-50 bg-[#161210]/90 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setResultsStoryIndex(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="results story viewer"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="bg-[#1D1C1A] border border-[#6F4B3B]/70 rounded-sm w-full max-w-md overflow-hidden shadow-[0_24px_65px_rgba(0,0,0,0.75)] flex flex-col max-h-[88vh]"
+          >
+            {/* Segmented Story Progress Bars */}
+            {userPosts.length > 0 && (
+              <div className="px-4 pt-3.5 flex items-center gap-1.5">
+                {userPosts.map((postItem, idx) => (
+                  <button
+                    key={postItem.id}
+                    type="button"
+                    onClick={() => setResultsStoryIndex(idx)}
+                    aria-label={`view result ${idx + 1} of ${userPosts.length}`}
+                    className={`h-1 flex-1 transition-colors cursor-pointer ${
+                      idx <= resultsStoryIndex
+                        ? 'bg-[#D6A586]'
+                        : 'bg-[#6F4B3B]/45 hover:bg-[#6F4B3B]/80'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Story Header */}
+            <div className="px-5 py-3.5 border-b border-[#2A2E2B] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <RankedAvatar
+                  src={resolvedAvatar}
+                  alt={resolvedDisplayName}
+                  initial={resolvedDisplayName.slice(0, 1).toLowerCase()}
+                  rank={viewedRank}
+                  size="sm"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs font-medium text-[#E8DCE0] truncate">@{resolvedHandle}</p>
+                    {isVerifiedProfile({
+                      isCreator: viewedProfile?.isCreator,
+                      handle: resolvedHandle,
+                      followersCount: resolvedFollowersCount,
+                    }) && (
+                      <VerifiedBadge
+                        kind={
+                          isCreatorProfile({
+                            isCreator: viewedProfile?.isCreator,
+                            handle: resolvedHandle,
+                          })
+                            ? 'creator'
+                            : 'verified'
+                        }
+                        size="xs"
+                      />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#C7B6D4] tabular-nums">
+                    {userPosts.length > 0
+                      ? `result ${resultsStoryIndex + 1} of ${userPosts.length}`
+                      : 'posted results'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResultsStoryIndex(null)}
+                aria-label="close results story"
+                className="p-1.5 text-[#C7B6D4] hover:text-[#D6A586] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {userPosts.length === 0 ? (
+              <div className="p-10 text-center space-y-4">
+                <p className="font-serif italic text-2xl text-[#E8DCE0]">no results posted yet</p>
+                <p className="text-xs text-[#C7B6D4] leading-relaxed">
+                  {isOwnProfile
+                    ? 'share your shifts in the feed and every post you share will appear in this results story.'
+                    : `@${resolvedHandle} has not posted any results yet.`}
+                </p>
+                {isOwnProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResultsStoryIndex(null);
+                      setComposerOpen(true);
+                    }}
+                    className="px-4 py-2 text-xs font-medium bg-[#E8DCE0] text-[#161210] hover:bg-[#D6A586] rounded-xs cursor-pointer"
+                  >
+                    post a result
+                  </button>
+                )}
+              </div>
+            ) : (() => {
+              const safeIndex = Math.min(resultsStoryIndex, userPosts.length - 1);
+              const storyPost = userPosts[safeIndex];
+              const hasPhoto = Boolean(
+                storyPost.imageUrl && isValidJournalPhotoUrl(storyPost.imageUrl),
+              );
+              return (
+                <>
+                  <div className="overflow-y-auto flex-1">
+                    {hasPhoto && storyPost.imageUrl && (
+                      <div className="film-photo-frame w-full max-h-72 bg-[#161210] border-b border-[#2A2E2B]">
+                        <img
+                          src={storyPost.imageUrl}
+                          alt={storyPost.subliminalTitle || 'result photo'}
+                          referrerPolicy="no-referrer"
+                          className="w-full max-h-72 object-cover contrast-[0.96] saturate-[0.93]"
+                        />
+                      </div>
+                    )}
+                    <div className="p-5 space-y-3">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#D6A586]">
+                        <span>{storyPost.category}</span>
+                        {storyPost.timeframe && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{storyPost.timeframe}</span>
+                          </>
+                        )}
+                      </div>
+                      {storyPost.subliminalTitle && (
+                        <h3 className="font-serif text-2xl text-[#E8DCE0] leading-snug">
+                          {storyPost.subliminalTitle}
+                        </h3>
+                      )}
+                      <HashtagStory
+                        story={storyPost.story}
+                        hashtags={storyPost.hashtags}
+                        onSelectHashtag={(tag) => {
+                          setResultsStoryIndex(null);
+                          onOpenHashtag(tag);
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Story Controls & Like Footer */}
+                  <div className="px-5 py-3.5 border-t border-[#2A2E2B] flex items-center justify-between gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!isSignedIn) {
+                          onRequireSignIn();
+                          return;
+                        }
+                        void onToggleLikeResult(storyPost);
+                      }}
+                      className={`inline-flex items-center gap-1.5 cursor-pointer tabular-nums ${
+                        likedResultIds.has(storyPost.id)
+                          ? 'text-[#D6A586] font-medium'
+                          : 'text-[#C7B6D4] hover:text-[#E8DCE0]'
+                      }`}
+                    >
+                      <ThumbsUp
+                        className={`w-3.5 h-3.5 ${
+                          likedResultIds.has(storyPost.id) ? 'fill-[#D6A586]' : ''
+                        }`}
+                      />
+                      <span>{storyPost.likesCount ?? 0}</span>
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={userPosts.length <= 1}
+                        onClick={() =>
+                          setResultsStoryIndex(
+                            (safeIndex - 1 + userPosts.length) % userPosts.length,
+                          )
+                        }
+                        aria-label="previous result"
+                        className="p-2 bg-[#2A2E2B] border border-[#6F4B3B]/55 text-[#E8DCE0] hover:border-[#D6A586] disabled:opacity-40 rounded-xs cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={userPosts.length <= 1}
+                        onClick={() =>
+                          setResultsStoryIndex((safeIndex + 1) % userPosts.length)
+                        }
+                        aria-label="next result"
+                        className="p-2 bg-[#2A2E2B] border border-[#6F4B3B]/55 text-[#E8DCE0] hover:border-[#D6A586] disabled:opacity-40 rounded-xs cursor-pointer"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Milestone Highlight Story Modal */}
+      {activeMilestoneStory && (
+        <div
+          className="fixed inset-0 z-50 bg-[#161210]/90 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setActiveMilestoneStory(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="milestone highlight"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="bg-[#1D1C1A] border border-[#6F4B3B]/70 rounded-sm w-full max-w-sm overflow-hidden shadow-[0_24px_65px_rgba(0,0,0,0.75)]"
+          >
+            <div className="px-4 pt-3.5">
+              <div className="h-1 w-full bg-[#D6A586]" />
+            </div>
+            <div className="px-5 py-3.5 border-b border-[#2A2E2B] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs font-medium text-[#E8DCE0] truncate">
+                  @{resolvedHandle}
+                </span>
+                {isVerifiedProfile({
+                  isCreator: viewedProfile?.isCreator,
+                  handle: resolvedHandle,
+                  followersCount: resolvedFollowersCount,
+                }) && (
+                  <VerifiedBadge
+                    kind={
+                      isCreatorProfile({
+                        isCreator: viewedProfile?.isCreator,
+                        handle: resolvedHandle,
+                      })
+                        ? 'creator'
+                        : 'verified'
+                    }
+                    size="xs"
+                  />
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveMilestoneStory(null)}
+                aria-label="close milestone"
+                className="p-1 text-[#C7B6D4] hover:text-[#D6A586] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const isListens = activeMilestoneStory.kind === 'listens';
+              const currentValue = isListens ? resolvedTotalListens : resolvedListeningDays;
+              const nextGoal = isListens ? nextListenMilestone : nextDayMilestone;
+              const progressPct = activeMilestoneStory.unlocked
+                ? 100
+                : Math.min(
+                    100,
+                    Math.max(0, Math.round((currentValue / Math.max(1, activeMilestoneStory.target)) * 100)),
+                  );
+
+              return (
+                <div className="p-7 text-center space-y-5">
+                  <div
+                    className={`w-24 h-24 mx-auto rounded-full border-2 bg-[#2A2E2B] flex flex-col items-center justify-center ${
+                      activeMilestoneStory.unlocked
+                        ? isListens
+                          ? 'border-[#F3CF7A] text-[#F3CF7A]'
+                          : 'border-[#D6A586] text-[#D6A586]'
+                        : 'border-dashed border-[#6F4B3B] text-[#B4A4C9]'
+                    }`}
+                  >
+                    {isListens ? (
+                      <Headphones className="w-4 h-4 mb-1 opacity-80" />
+                    ) : (
+                      <Calendar className="w-4 h-4 mb-1 opacity-80" />
+                    )}
+                    <span className="font-serif italic text-2xl tabular-nums leading-none">
+                      {isListens
+                        ? formatListenMilestoneShort(activeMilestoneStory.target)
+                        : `${activeMilestoneStory.target}d`}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-[#C7B6D4]">
+                      {activeMilestoneStory.unlocked ? 'milestone unlocked' : 'upcoming milestone'}
+                    </p>
+                    <h3 className="font-serif text-2xl text-[#E8DCE0] tabular-nums">
+                      {isListens
+                        ? `${activeMilestoneStory.target.toLocaleString()} listens`
+                        : `${activeMilestoneStory.target} days listened`}
+                    </h3>
+                    <p className="text-xs text-[#B4A4C9] tabular-nums leading-relaxed">
+                      {isListens
+                        ? `${currentValue.toLocaleString()} total listens recorded · next goal: ${nextGoal.toLocaleString()} listens`
+                        : `${currentValue} ${currentValue === 1 ? 'day' : 'days'} listened${isOwnProfile && streakDays > 0 ? ` · ${streakDays}d current streak` : ''} · next goal: ${nextGoal} days`}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 text-left">
+                    <div className="w-full h-1.5 bg-[#2A2E2B] overflow-hidden">
+                      <div
+                        className={`h-full transition-all ${
+                          isListens ? 'bg-[#F3CF7A]' : 'bg-[#D6A586]'
+                        }`}
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-[#C7B6D4] text-right tabular-nums">
+                      {activeMilestoneStory.unlocked
+                        ? 'achieved'
+                        : `${currentValue.toLocaleString()} / ${activeMilestoneStory.target.toLocaleString()} (${progressPct}%)`}
+                    </p>
+                  </div>
+
+                  {isOwnProfile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMilestoneStory(null);
+                        onNavigate('playlists');
+                      }}
+                      className="w-full py-2.5 text-xs font-medium bg-[#E8DCE0] text-[#161210] hover:bg-[#D6A586] rounded-xs cursor-pointer"
+                    >
+                      open playlists &amp; routine
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

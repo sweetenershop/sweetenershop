@@ -62,6 +62,7 @@ import {
   formatHandle,
   formatMonthKeyLabel,
   getConversationId,
+  getListeningDaysCount,
   getTotalListens,
   isFreePackageTier,
   isRoutineDayListened,
@@ -351,6 +352,7 @@ export default function App() {
                 websiteUrl: '',
                 followersCount: 0,
                 totalListens: 0,
+                listeningDaysCount: 0,
                 ...(isVerifiedAdminEmail(currentUser) ? { isCreator: true } : {}),
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
@@ -571,6 +573,7 @@ export default function App() {
   const listenCountsRef = useRef<Record<string, number>>(listenCounts);
   listenCountsRef.current = listenCounts;
   const syncedPublicListensRef = useRef<string>('');
+  const syncedPublicDaysRef = useRef<string>('');
   const syncedCreatorFlagRef = useRef<string>('');
   const listenLeaderboard = useMemo(
     () => computeListenLeaderboard(profilesByUid),
@@ -612,6 +615,36 @@ export default function App() {
         console.error('Could not sync public listen count:', error);
       });
   }, [authReady, uid, verified, hasProfileDoc, currentPublicProfile, listenCounts]);
+
+  // Sync distinct days listened count to publicProfiles/{uid}.listeningDaysCount for profile milestones.
+  useEffect(() => {
+    if (!authReady || !uid || !verified || !currentPublicProfile) return;
+    const actualDays = getListeningDaysCount(routineLogs);
+    const storedDays =
+      typeof currentPublicProfile.listeningDaysCount === 'number'
+        ? currentPublicProfile.listeningDaysCount
+        : -1;
+    if (storedDays === actualDays) return;
+    const syncKey = `${uid}:${actualDays}`;
+    if (syncedPublicDaysRef.current === syncKey) return;
+    syncedPublicDaysRef.current = syncKey;
+
+    void updateDoc(doc(db, 'publicProfiles', uid), {
+      listeningDaysCount: actualDays,
+      updatedAt: serverTimestamp(),
+    })
+      .then(() => {
+        setProfilesByUid((prev) => {
+          const existing = prev[uid];
+          if (!existing) return prev;
+          return { ...prev, [uid]: { ...existing, listeningDaysCount: actualDays } };
+        });
+      })
+      .catch((error) => {
+        syncedPublicDaysRef.current = '';
+        console.error('Could not sync listening days count:', error);
+      });
+  }, [authReady, uid, verified, currentPublicProfile, routineLogs]);
 
   // Mark the verified admin account as the official @sweetenershop creator profile.
   useEffect(() => {
@@ -732,6 +765,7 @@ export default function App() {
             websiteUrl: '',
             followersCount: 0,
             totalListens: 0,
+            listeningDaysCount: 0,
             ...(isAdmin ? { isCreator: true } : {}),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -2574,6 +2608,7 @@ export default function App() {
           ...payload,
           followersCount: existing?.followersCount ?? 0,
           totalListens: existing?.totalListens ?? 0,
+          listeningDaysCount: existing?.listeningDaysCount ?? 0,
           isCreator: isAdmin ? true : existing?.isCreator,
           createdAt: existing?.createdAt || fallbackNow,
           updatedAt: fallbackNow,
