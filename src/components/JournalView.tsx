@@ -124,13 +124,23 @@ export function JournalView({
     return entries.filter((entry) => filterCat === 'all' || entry.category === filterCat);
   }, [entries, filterCat]);
 
+  const savedVisionByUrl = useMemo(() => {
+    const map = new Map<string, VisionItem>();
+    for (const item of visionItems) {
+      if (item.imageUrl) {
+        map.set(item.imageUrl, item);
+      }
+    }
+    return map;
+  }, [visionItems]);
+
   const savedVisionImageSet = useMemo(() => {
     const set = new Set<string>(recentlyPinnedUrls);
-    for (const item of visionItems) {
-      if (item.imageUrl) set.add(item.imageUrl);
+    for (const url of savedVisionByUrl.keys()) {
+      set.add(url);
     }
     return set;
-  }, [visionItems, recentlyPinnedUrls]);
+  }, [savedVisionByUrl, recentlyPinnedUrls]);
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -491,9 +501,27 @@ export function JournalView({
       });
       setRecentlyPinnedUrls((prev) => {
         const next = new Set(prev);
-        next.add(pin.imageUrl);
+        next.add(pin.imageUrl.slice(0, FIELD_LIMITS.visionImageUrl));
         return next;
       });
+    } finally {
+      setPinningId(null);
+    }
+  }
+
+  async function handleDeleteVisionItem(item: VisionItem) {
+    if (pinningId) return;
+    setPinningId(item.id);
+    try {
+      await onDeleteVision(item.id);
+      if (item.imageUrl) {
+        setRecentlyPinnedUrls((prev) => {
+          if (!prev.has(item.imageUrl)) return prev;
+          const next = new Set(prev);
+          next.delete(item.imageUrl);
+          return next;
+        });
+      }
     } finally {
       setPinningId(null);
     }
@@ -1010,8 +1038,14 @@ export function JournalView({
                   <>
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
                       {pinterestPins.map((pin) => {
-                        const alreadyPinned = savedVisionImageSet.has(pin.imageUrl);
-                        const isPinning = pinningId === pin.id;
+                        const pinUrl = pin.imageUrl.slice(0, FIELD_LIMITS.visionImageUrl);
+                        const savedItem = savedVisionByUrl.get(pinUrl) || savedVisionByUrl.get(pin.imageUrl);
+                        const alreadyPinned =
+                          Boolean(savedItem) ||
+                          savedVisionImageSet.has(pinUrl) ||
+                          savedVisionImageSet.has(pin.imageUrl);
+                        const isPinning =
+                          pinningId === pin.id || (savedItem ? pinningId === savedItem.id : false);
                         return (
                           <div
                             key={pin.id}
@@ -1039,26 +1073,39 @@ export function JournalView({
                                 )}
                               </div>
                               <div className="flex items-center gap-1.5 pt-1">
-                                <button
-                                  type="button"
-                                  disabled={isPinning || alreadyPinned}
-                                  onClick={() => void handleQuickPinToBoard(pin)}
-                                  className="flex-1 px-2.5 py-1.5 text-[11px] font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:bg-[#E8E8EA] disabled:text-[#52525B] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
-                                >
-                                  {alreadyPinned ? (
-                                    <>
-                                      <Check className="w-3 h-3" />
-                                      <span>on board</span>
-                                    </>
-                                  ) : isPinning ? (
-                                    <span>pinning...</span>
-                                  ) : (
-                                    <>
-                                      <Plus className="w-3 h-3" />
-                                      <span>add to board</span>
-                                    </>
-                                  )}
-                                </button>
+                                {savedItem ? (
+                                  <button
+                                    type="button"
+                                    disabled={isPinning}
+                                    onClick={() => void handleDeleteVisionItem(savedItem)}
+                                    title="remove imported pin from vision board"
+                                    className="flex-1 px-2.5 py-1.5 text-[11px] font-medium border border-[#D4D4D8] bg-white text-[#52525B] hover:border-[#1C1C1E] hover:text-[#1C1C1E] disabled:opacity-50 inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                    <span>{isPinning ? 'removing...' : 'remove'}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isPinning || alreadyPinned}
+                                    onClick={() => void handleQuickPinToBoard(pin)}
+                                    className="flex-1 px-2.5 py-1.5 text-[11px] font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:bg-[#E8E8EA] disabled:text-[#52525B] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                                  >
+                                    {alreadyPinned ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>on board</span>
+                                      </>
+                                    ) : isPinning ? (
+                                      <span>pinning...</span>
+                                    ) : (
+                                      <>
+                                        <Plus className="w-3 h-3" />
+                                        <span>add to board</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleLoadPinIntoForm(pin)}
@@ -1132,9 +1179,11 @@ export function JournalView({
                     </div>
                     <button
                       type="button"
-                      onClick={() => void onDeleteVision(item.id)}
-                      aria-label={`remove ${item.caption}`}
-                      className="p-1.5 text-[#A1A1AA] hover:text-[#1C1C1E] shrink-0 cursor-pointer"
+                      disabled={pinningId === item.id}
+                      onClick={() => void handleDeleteVisionItem(item)}
+                      aria-label={`delete ${item.caption}`}
+                      title="delete from vision board"
+                      className="p-1.5 text-[#A1A1AA] hover:text-[#1C1C1E] disabled:opacity-40 shrink-0 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

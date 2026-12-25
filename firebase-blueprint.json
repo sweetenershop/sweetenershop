@@ -40,6 +40,8 @@
         "deliveryUrl": { "type": "string", "maxLength": 300 },
         "paymentReference": { "type": "string", "minLength": 0, "maxLength": 160, "description": "Optional PayPal email, username, or transaction note submitted by requester to match payment." },
         "paymentVerified": { "type": "boolean", "description": "Admin-only flag marking a paid request as confirmed in PayPal." },
+        "rewardMonthKey": { "type": "string", "minLength": 0, "maxLength": 7, "description": "Optional YYYY-MM month key when redeeming a monthly top listener free express prize." },
+        "isPrizeRedemption": { "type": "boolean", "description": "True when this request redeems a free express subliminal earned as a monthly top listener winner." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -107,6 +109,7 @@
         "websiteUrl": { "type": "string", "maxLength": 200 },
         "followersCount": { "type": "number" },
         "totalListens": { "type": "number", "description": "Total public subliminal listen count used for top-3 gold/silver/bronze badges." },
+        "isCreator": { "type": "boolean", "description": "Admin-only flag marking the official @sweetenershop creator profile." },
         "deactivated": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -125,6 +128,8 @@
         "reminderNote": { "type": "string", "maxLength": 200 },
         "dailySubliminalIds": { "type": "array", "description": "Bounded list of up to 50 subliminal IDs chosen for the user's daily check-in routine." },
         "listenCounts": { "type": "object", "description": "Map of subliminalId to total automatically tracked listen counts (up to 100 entries)." },
+        "privacyPolicyAccepted": { "type": "boolean", "description": "Whether the user has read and agreed to the sweetener privacy policy upon signing in." },
+        "privacyPolicyAcceptedAt": { "type": "string", "format": "date-time", "description": "Server timestamp when the user clicked agree on the privacy policy." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -279,6 +284,63 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "reporterLabel", "source", "targetType", "targetId", "parentId", "targetAuthorId", "targetAuthorLabel", "contentSnapshot", "reason", "note", "status", "resolutionNote", "createdAt", "updatedAt"]
+    },
+    "MonthlyWinner": {
+      "title": "MonthlyWinner",
+      "description": "Public record of the monthly top listener awarded a free express custom subliminal prize.",
+      "type": "object",
+      "properties": {
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$" },
+        "winnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "winnerDisplayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "winnerHandle": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "totalListens": { "type": "number" },
+        "prizeTier": { "type": "string", "enum": ["express"] },
+        "redeemed": { "type": "boolean" },
+        "redeemedRequestId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "awardedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["monthKey", "winnerUid", "winnerDisplayName", "winnerHandle", "totalListens", "prizeTier", "redeemed", "redeemedRequestId", "awardedBy", "createdAt", "updatedAt"]
+    },
+    "SavedTrack": {
+      "title": "SavedTrack",
+      "description": "Metadata for an external curated YouTube subliminal video saved into a user's personal playlists.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "youtubeId": { "type": "string", "minLength": 11, "maxLength": 11, "pattern": "^[a-zA-Z0-9_-]{11}$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "creatorId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorHandle": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["face", "body", "mindset", "boosters"] },
+        "durationLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "youtubeUrl": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "thumbnailUrl": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "tagline": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "youtubeId", "title", "creatorId", "creatorName", "creatorHandle", "category", "durationLabel", "youtubeUrl", "thumbnailUrl", "tagline", "createdAt", "updatedAt"]
+    },
+    "CreatorRequest": {
+      "title": "CreatorRequest",
+      "description": "Public community request for a YouTube subliminal creator to be added to the curated directory, with atomic demand voting.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "youtubeHandle": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "youtubeUrl": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "note": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["requested", "added", "declined"] },
+        "votesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "creatorName", "youtubeHandle", "youtubeUrl", "note", "status", "votesCount", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -289,6 +351,18 @@
     "/customRequests/{requestId}": {
       "schema": { "$ref": "#/entities/CustomRequest" },
       "description": "Custom subliminal orders scoped to requester ownerId or verified admin."
+    },
+    "/monthlyWinners/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlyWinner" },
+      "description": "Monthly top listener winners entitled to one free express subliminal request."
+    },
+    "/creatorRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CreatorRequest" },
+      "description": "Community requests for additional YouTube subliminal creators with demand upvote counter."
+    },
+    "/creatorRequests/{requestId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/FollowEdge" },
+      "description": "One upvote per verified user for a requested subliminal creator."
     },
     "/shopSettings/{settingId}": {
       "schema": { "$ref": "#/entities/ShopSettings" },
@@ -337,6 +411,10 @@
     "/users/{userId}/playlists/{playlistId}": {
       "schema": { "$ref": "#/entities/Playlist" },
       "description": "Owner-isolated saved listening playlists."
+    },
+    "/users/{userId}/savedTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/SavedTrack" },
+      "description": "Owner-isolated metadata for curated YouTube subliminal creator videos added to playlists."
     },
     "/users/{userId}/routineLogs/{dateKey}": {
       "schema": { "$ref": "#/entities/RoutineLog" },

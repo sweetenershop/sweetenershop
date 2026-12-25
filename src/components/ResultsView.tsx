@@ -18,16 +18,21 @@ import {
   computeListenLeaderboard,
   FEED_CATEGORIES,
   FIELD_LIMITS,
+  formatMonthKeyLabel,
   formatReadableDate,
+  getNextMonthlyPrizeCountdown,
   getPostHashtags,
   getTodayDateKey,
+  isCreatorProfile,
   isValidJournalPhotoUrl,
+  isVerifiedProfile,
   LISTEN_RANK_META,
   SUBLIMINAL_CATEGORIES,
   type CommunityResult,
   type FeedCategory,
   type GlowUpLog,
   type ModeratedUser,
+  type MonthlyWinner,
   type PublicProfile,
   type ResultComment,
   type Subliminal,
@@ -36,7 +41,9 @@ import {
 import { CommunitySearchBar } from './CommunitySearchBar';
 import { FeedPostModal } from './FeedPostModal';
 import { HashtagStory } from './HashtagText';
+import { LeaderboardModal } from './LeaderboardModal';
 import { RankedAvatar } from './RankedAvatar';
+import { VerifiedBadge } from './VerifiedBadge';
 import type { ReportTarget } from './ReportModal';
 
 interface ResultsViewProps {
@@ -45,6 +52,7 @@ interface ResultsViewProps {
   currentProfile: PublicProfile | null;
   moderationStatus?: ModeratedUser | null;
   profilesByUid: Record<string, PublicProfile>;
+  monthlyWinners?: MonthlyWinner[];
   subliminals: Subliminal[];
   communityResults: CommunityResult[];
   activeTab: 'feed' | 'personal';
@@ -178,6 +186,7 @@ export function ResultsView({
   currentProfile,
   moderationStatus = null,
   profilesByUid,
+  monthlyWinners = [],
   subliminals,
   communityResults,
   activeTab,
@@ -208,6 +217,7 @@ export function ResultsView({
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<CommunityResult | null>(null);
   const [mobileRulesOpen, setMobileRulesOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
 
   // Comments & lightbox state
   const [expandedComments, setExpandedComments] = useState<Set<string>>(() => new Set());
@@ -352,6 +362,11 @@ export function ResultsView({
         {tab === 'feed' ? (
           (() => {
             const { topThree, rankByUid } = computeListenLeaderboard(profilesByUid);
+            const totalListenersCount = Object.values(profilesByUid).filter(
+              (p) => Boolean(p) && !p.deactivated,
+            ).length;
+            const { daysLeft, nextDateLabel } = getNextMonthlyPrizeCountdown();
+            const daysLeftLabel = `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left`;
             return (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
             <div className="lg:col-span-8 space-y-6">
@@ -365,14 +380,34 @@ export function ResultsView({
               )}
 
               {/* Mobile Top Listeners strip */}
-              {topThree.length > 0 && (
+              {totalListenersCount > 0 && (
                 <section
                   aria-label="top listeners"
                   className="lg:hidden bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-4 space-y-3"
                 >
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h2 className="font-serif text-lg text-[#E8DCE0]">top listeners</h2>
-                    <span className="text-[11px] text-[#B4A4C9]">most subliminal listens</span>
+                  <div className="space-y-0.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setLeaderboardOpen(true)}
+                        className="font-serif text-lg text-[#E8DCE0] hover:text-[#D6A586] transition-colors cursor-pointer text-left"
+                      >
+                        top listeners
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLeaderboardOpen(true)}
+                        className="text-[11px] text-[#D6A586] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+                      >
+                        view all ({totalListenersCount})
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#F3CF7A]">
+                      monthly 1st place prize: free express subliminal
+                    </p>
+                    <p className="text-[11px] text-[#E8DCE0]/85 tabular-nums">
+                      {daysLeftLabel} · awarded {nextDateLabel}
+                    </p>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
                     {topThree.map((entry) => {
@@ -396,8 +431,16 @@ export function ResultsView({
                             rank={entry.rank}
                             size="card"
                           />
-                          <p className="text-[11px] font-medium text-[#E8DCE0] truncate w-full text-center">
-                            {entry.profile.handle ? `@${entry.profile.handle}` : entryName}
+                          <p className="text-[11px] font-medium text-[#E8DCE0] inline-flex items-center justify-center gap-1 max-w-full">
+                            <span className="truncate">
+                              {entry.profile.handle ? `@${entry.profile.handle}` : entryName}
+                            </span>
+                            {isVerifiedProfile(entry.profile) && (
+                              <VerifiedBadge
+                                kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
+                                size="xs"
+                              />
+                            )}
                           </p>
                           <p className={`text-[10px] tabular-nums ${meta.textClass}`}>
                             {entry.totalListens} {entry.totalListens === 1 ? 'listen' : 'listens'}
@@ -406,6 +449,18 @@ export function ResultsView({
                       );
                     })}
                   </div>
+                  {monthlyWinners[0] && (
+                    <p className="text-[11px] text-[#C7B6D4] border-t border-[#2A2E2B] pt-2.5">
+                      {formatMonthKeyLabel(monthlyWinners[0].monthKey)} winner:{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenUserProfile(monthlyWinners[0].winnerUid)}
+                        className="text-[#F3CF7A] hover:underline underline-offset-4 cursor-pointer"
+                      >
+                        @{monthlyWinners[0].winnerHandle || monthlyWinners[0].winnerDisplayName}
+                      </button>
+                    </p>
+                  )}
                 </section>
               )}
 
@@ -594,6 +649,23 @@ export function ResultsView({
                               <span className="font-medium text-[#E8DCE0] group-hover:text-[#D6A586] group-hover:underline underline-offset-4 transition-colors">
                                 {displayName}
                               </span>
+                              {isVerifiedProfile({
+                                isCreator: profilesByUid[item.ownerId]?.isCreator,
+                                handle: displayHandle,
+                                followersCount: profilesByUid[item.ownerId]?.followersCount,
+                              }) && (
+                                <VerifiedBadge
+                                  kind={
+                                    isCreatorProfile({
+                                      isCreator: profilesByUid[item.ownerId]?.isCreator,
+                                      handle: displayHandle,
+                                    })
+                                      ? 'creator'
+                                      : 'verified'
+                                  }
+                                  size="xs"
+                                />
+                              )}
                               {rankByUid[item.ownerId] && (
                                 <span
                                   className={`text-[10px] font-medium ${LISTEN_RANK_META[rankByUid[item.ownerId]].textClass}`}
@@ -823,6 +895,30 @@ export function ResultsView({
                                           className="text-xs text-[#E8DCE0] font-medium hover:text-[#D6A586] hover:underline underline-offset-4 cursor-pointer"
                                         >
                                           {comment.authorName}
+                                          {isVerifiedProfile({
+                                            isCreator: profilesByUid[comment.ownerId]?.isCreator,
+                                            handle:
+                                              profilesByUid[comment.ownerId]?.handle ||
+                                              comment.authorHandle,
+                                            followersCount:
+                                              profilesByUid[comment.ownerId]?.followersCount,
+                                          }) && (
+                                            <VerifiedBadge
+                                              kind={
+                                                isCreatorProfile({
+                                                  isCreator:
+                                                    profilesByUid[comment.ownerId]?.isCreator,
+                                                  handle:
+                                                    profilesByUid[comment.ownerId]?.handle ||
+                                                    comment.authorHandle,
+                                                })
+                                                  ? 'creator'
+                                                  : 'verified'
+                                              }
+                                              size="xs"
+                                              className="ml-1"
+                                            />
+                                          )}
                                           {rankByUid[comment.ownerId] && (
                                             <span
                                               className={`text-[10px] font-medium ml-1.5 ${LISTEN_RANK_META[rankByUid[comment.ownerId]].textClass}`}
@@ -900,22 +996,42 @@ export function ResultsView({
 
             {/* Desktop sidebar: Top Listeners leaderboard + Feed Rules */}
             <div className="hidden lg:block lg:col-span-4 space-y-5 lg:sticky lg:top-24">
-              {topThree.length > 0 && (
+              {totalListenersCount > 0 && (
                 <section
                   aria-label="top listeners"
                   className="bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-6 space-y-4"
                 >
-                  <div className="space-y-1">
-                    <p className="text-xs text-[#B4A4C9]">listen leaderboard</p>
-                    <h2 className="font-serif text-2xl text-[#E8DCE0] leading-tight">
+                  <div className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <p className="text-xs text-[#B4A4C9]">listen leaderboard</p>
+                      <button
+                        type="button"
+                        onClick={() => setLeaderboardOpen(true)}
+                        className="text-xs text-[#D6A586] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+                      >
+                        view all ({totalListenersCount})
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setLeaderboardOpen(true)}
+                      className="font-serif text-2xl text-[#E8DCE0] hover:text-[#D6A586] transition-colors leading-tight cursor-pointer text-left block"
+                    >
                       top listeners
-                    </h2>
+                    </button>
                     <p className="text-xs text-[#C7B6D4] leading-relaxed">
                       gold, silver, and bronze badges for the most subliminal listens.
                     </p>
+                    <p className="text-xs text-[#b08328] leading-relaxed pt-0.5">
+                      1st place wins a free express subliminal ($10 value) on the 1st of each month.
+                    </p>
+                    <p className="text-xs text-[#E8DCE0]/90 tabular-nums pt-0.5">
+                      <span className="font-medium text-[#b08328]">{daysLeftLabel}</span> · prize
+                      awarded {nextDateLabel}
+                    </p>
                   </div>
                   <div className="divide-y divide-[#2A2E2B]">
-                    {topThree.map((entry) => {
+                    {topThree.map((entry, idx) => {
                       const entryName = entry.profile.displayName || 'listener';
                       const entryAvatar =
                         entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
@@ -937,11 +1053,21 @@ export function ResultsView({
                             size="card"
                           />
                           <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className={`text-[11px] font-medium ${meta.textClass}`}>
+                            <p
+                              className={`text-[11px] font-medium ${
+                                idx === 0 ? 'text-[#b08328]' : meta.textClass
+                              }`}
+                            >
                               {meta.placeLabel}
                             </p>
-                            <p className="text-sm font-medium text-[#E8DCE0] group-hover:text-[#D6A586] transition-colors truncate">
-                              {entryName}
+                            <p className="text-sm font-medium text-[#E8DCE0] group-hover:text-[#D6A586] transition-colors inline-flex items-center gap-1.5 max-w-full">
+                              <span className="truncate">{entryName}</span>
+                              {isVerifiedProfile(entry.profile) && (
+                                <VerifiedBadge
+                                  kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
+                                  size="xs"
+                                />
+                              )}
                             </p>
                             {entry.profile.handle && (
                               <p className="text-xs text-[#C7B6D4] truncate">
@@ -957,6 +1083,28 @@ export function ResultsView({
                       );
                     })}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setLeaderboardOpen(true)}
+                    className="w-full py-2 text-xs font-medium bg-[#2A2E2B] border border-[#6F4B3B]/65 text-[#E8DCE0] hover:border-[#D6A586] hover:text-[#D6A586] transition-colors rounded-xs cursor-pointer tabular-nums"
+                  >
+                    see all listeners ({totalListenersCount})
+                  </button>
+                  {monthlyWinners[0] && (
+                    <div className="border-t border-[#2A2E2B] pt-3 space-y-0.5">
+                      <p className="text-[11px] text-[#B4A4C9]">
+                        latest monthly winner ({formatMonthKeyLabel(monthlyWinners[0].monthKey)})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => onOpenUserProfile(monthlyWinners[0].winnerUid)}
+                        className="text-xs font-medium text-[#F3CF7A] hover:underline underline-offset-4 cursor-pointer"
+                      >
+                        @{monthlyWinners[0].winnerHandle || monthlyWinners[0].winnerDisplayName} —
+                        free express prize
+                      </button>
+                    </div>
+                  )}
                 </section>
               )}
 
@@ -1203,6 +1351,15 @@ export function ResultsView({
         onPostSuccess={() => {
           if (!editingPost) onChangeTab('feed');
         }}
+      />
+
+      <LeaderboardModal
+        open={leaderboardOpen}
+        onClose={() => setLeaderboardOpen(false)}
+        profilesByUid={profilesByUid}
+        monthlyWinners={monthlyWinners}
+        currentUid={currentUid}
+        onOpenUserProfile={onOpenUserProfile}
       />
 
       {lightboxSrc && (

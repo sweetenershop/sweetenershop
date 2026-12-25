@@ -4,12 +4,15 @@ import {
   FEED_CATEGORIES,
   formatHandle,
   getPostHashtags,
+  isCreatorProfile,
   isValidJournalPhotoUrl,
+  isVerifiedProfile,
   normalizeHashtag,
   type CommunityResult,
   type PublicProfile,
   type Subliminal,
 } from '../types';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface CommunitySearchBarProps {
   profilesByUid: Record<string, PublicProfile>;
@@ -35,6 +38,7 @@ interface SearchableUser {
   bio: string;
   avatarUrl: string;
   followersCount: number;
+  isCreator: boolean;
   postCount: number;
 }
 
@@ -156,6 +160,7 @@ export function CommunitySearchBar({
         avatarUrl:
           profile.avatarUrl && isValidJournalPhotoUrl(profile.avatarUrl) ? profile.avatarUrl : '',
         followersCount: typeof profile.followersCount === 'number' ? profile.followersCount : 0,
+        isCreator: isCreatorProfile(profile),
         postCount: postCountByUid.get(profile.ownerId) || 0,
       });
     });
@@ -175,6 +180,7 @@ export function CommunitySearchBar({
             ? post.authorAvatarUrl
             : '',
         followersCount: 0,
+        isCreator: isCreatorProfile({ handle: post.authorHandle || '' }),
         postCount: postCountByUid.get(post.ownerId) || 1,
       });
     });
@@ -743,7 +749,15 @@ export function CommunitySearchBar({
                           </span>
                         )}
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-[#E8DCE0] truncate">@{u.handle}</p>
+                          <p className="text-xs font-medium text-[#E8DCE0] inline-flex items-center gap-1.5 max-w-full">
+                            <span className="truncate">@{u.handle}</span>
+                            {isVerifiedProfile(u) && (
+                              <VerifiedBadge
+                                kind={u.isCreator ? 'creator' : 'verified'}
+                                size="xs"
+                              />
+                            )}
+                          </p>
                           <p className="text-[11px] text-[#B4A4C9] truncate">
                             {u.displayName}
                             {u.followersCount > 0 && (

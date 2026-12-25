@@ -21,6 +21,7 @@ interface NavbarProps {
   onOpenOwnProfile: () => void;
   onOpenAccountData: () => void;
   onOpenStudio: () => void;
+  darkOverride?: boolean;
 }
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -43,6 +44,7 @@ export function Navbar({
   onOpenOwnProfile,
   onOpenAccountData,
   onOpenStudio,
+  darkOverride = false,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -71,7 +73,7 @@ export function Navbar({
       ? publicProfile.avatarUrl
       : '';
 
-  const isDarkFilm = activeView === 'results' || activeView === 'profile';
+  const isDarkFilm = darkOverride || activeView === 'results' || activeView === 'profile';
 
   return (
     <header

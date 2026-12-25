@@ -3,6 +3,7 @@ import { Check, Copy, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
 import {
   AUDIO_LAYERS,
   FIELD_LIMITS,
+  formatMonthKeyLabel,
   getOrderRefCode,
   getPayPalCheckoutUrl,
   isFreePackageTier,
@@ -13,6 +14,7 @@ import {
   type AudioLayer,
   type AudioLayerPreset,
   type CustomRequest,
+  type MonthlyWinner,
   type PackageTier,
   type ShopPayPalSettings,
 } from '../types';
@@ -24,6 +26,7 @@ interface ShopViewProps {
   requests: CustomRequest[];
   loading: boolean;
   paypalSettings: ShopPayPalSettings;
+  unredeemedPrize?: MonthlyWinner | null;
   onRequireSignIn: () => void;
   onCreateRequest: (payload: {
     displayName: string;
@@ -33,6 +36,8 @@ interface ShopViewProps {
     audioLayer: AudioLayer;
     perspective: AffirmationPerspective;
     details: string;
+    rewardMonthKey?: string;
+    isPrizeRedemption?: boolean;
   }) => Promise<string | null>;
   onSavePaymentReference: (requestId: string, paymentReference: string) => Promise<void>;
   onUpdateRequest: (
@@ -87,6 +92,7 @@ export function ShopView({
   requests,
   loading,
   paypalSettings,
+  unredeemedPrize = null,
   onRequireSignIn,
   onCreateRequest,
   onSavePaymentReference,
@@ -95,7 +101,10 @@ export function ShopView({
   onDeleteRequest,
   onCopySuccess,
 }: ShopViewProps) {
-  const [selectedTier, setSelectedTier] = useState<PackageTier>('standard');
+  const [selectedTier, setSelectedTier] = useState<PackageTier>(
+    unredeemedPrize ? 'express' : 'standard',
+  );
+  const [claimingPrize, setClaimingPrize] = useState<boolean>(Boolean(unredeemedPrize));
   const [audioLayer, setAudioLayer] = useState<AudioLayerPreset>('brown noise');
   const [customAudioLayer, setCustomAudioLayer] = useState('');
   const [perspective, setPerspective] = useState<AffirmationPerspective>('i am');
@@ -143,11 +152,19 @@ export function ShopView({
   const activePackage =
     PACKAGE_OPTIONS.find((pkg) => pkg.id === selectedTier) || PACKAGE_OPTIONS[0];
   const isFreeTier = isFreePackageTier(activePackage.id);
-  const activeTierPaypalUrl = getPayPalCheckoutUrl(
-    paypalSettings,
-    activePackage.id,
-    activePackage.priceUsd,
+  const isClaimingPrize = Boolean(
+    unredeemedPrize && claimingPrize && activePackage.id === 'express',
   );
+  const effectivePriceUsd = isClaimingPrize ? 0 : activePackage.priceUsd;
+  const activeTierPaypalUrl = isClaimingPrize
+    ? ''
+    : getPayPalCheckoutUrl(paypalSettings, activePackage.id, activePackage.priceUsd);
+
+  useEffect(() => {
+    if (!unredeemedPrize) {
+      setClaimingPrize(false);
+    }
+  }, [unredeemedPrize]);
 
   useEffect(() => {
     if (!activeOrder) return;
@@ -195,7 +212,7 @@ export function ShopView({
       return;
     }
 
-    if (!isFreeTier && activeTierPaypalUrl && isValidPayPalUrl(activeTierPaypalUrl)) {
+    if (!isFreeTier && !isClaimingPrize && activeTierPaypalUrl && isValidPayPalUrl(activeTierPaypalUrl)) {
       const link = document.createElement('a');
       link.href = activeTierPaypalUrl;
       link.target = '_blank';
@@ -210,11 +227,14 @@ export function ShopView({
       const createdId = await onCreateRequest({
         displayName: nameClean.slice(0, FIELD_LIMITS.displayName),
         topic: topicClean.slice(0, FIELD_LIMITS.topic),
-        packageTier: activePackage.id,
-        priceUsd: activePackage.priceUsd,
+        packageTier: isClaimingPrize ? 'express' : activePackage.id,
+        priceUsd: effectivePriceUsd,
         audioLayer: resolvedAudioLayer.slice(0, FIELD_LIMITS.audioLayer),
         perspective: isFreeTier ? 'i am' : perspective,
         details: detailsClean.slice(0, FIELD_LIMITS.details),
+        ...(isClaimingPrize && unredeemedPrize
+          ? { isPrizeRedemption: true, rewardMonthKey: unredeemedPrize.monthKey }
+          : {}),
       });
 
       if (!createdId) {
@@ -222,12 +242,15 @@ export function ShopView({
         return;
       }
 
-      if (isFreeTier) {
+      if (isFreeTier || isClaimingPrize) {
         setSubmittedReceipt({
           topic: topicClean,
-          packageTier: activePackage.id,
+          packageTier: isClaimingPrize ? 'express' : activePackage.id,
           priceUsd: 0,
         });
+        if (isClaimingPrize) {
+          setClaimingPrize(false);
+        }
         setActiveOrder(null);
       } else {
         setSubmittedReceipt(null);
@@ -347,6 +370,34 @@ export function ShopView({
         </div>
       </section>
 
+      {unredeemedPrize && (
+        <div className="bg-[#1D1C1A] border border-[#D6A586]/80 text-[#E8DCE0] p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-[#F3CF7A]">
+              1st place monthly listener prize · {formatMonthKeyLabel(unredeemedPrize.monthKey)}
+            </p>
+            <h2 className="font-serif text-2xl text-[#E8DCE0]">
+              you won a free express subliminal ($10 value)
+            </h2>
+            <p className="text-xs text-[#C7B6D4]">
+              choose your topic, audio bed, affirmation voice, and custom details below — no paypal
+              payment required.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTier('express');
+              setClaimingPrize(true);
+              setErrorText('');
+            }}
+            className="px-5 py-2.5 text-xs font-medium bg-[#F3CF7A] text-[#161210] hover:bg-[#FFF1B8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {isClaimingPrize ? 'prize applied to express' : 'use free express prize'}
+          </button>
+        </div>
+      )}
+
       {activeOrder && (
         <div
           ref={activeOrderCardRef}
@@ -449,10 +500,15 @@ export function ShopView({
                   <button
                     key={pkg.id}
                     type="button"
-                    onClick={() => {
-                      setSelectedTier(pkg.id);
-                      setErrorText('');
-                    }}
+                      onClick={() => {
+                        setSelectedTier(pkg.id);
+                        if (pkg.id === 'express' && unredeemedPrize) {
+                          setClaimingPrize(true);
+                        } else {
+                          setClaimingPrize(false);
+                        }
+                        setErrorText('');
+                      }}
                     className={`p-4 text-left border transition-colors flex flex-col justify-between gap-4 cursor-pointer ${
                       selected
                         ? 'bg-[#1C1C1E] border-[#1C1C1E] text-[#FAFAFA]'
@@ -463,7 +519,11 @@ export function ShopView({
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="font-serif text-xl">{pkg.title}</span>
                         <span className="text-sm tabular-nums">
-                          {pkg.priceUsd === 0 ? 'free' : `$${pkg.priceUsd}`}
+                          {pkg.id === 'express' && unredeemedPrize
+                            ? 'free (prize)'
+                            : pkg.priceUsd === 0
+                              ? 'free'
+                              : `$${pkg.priceUsd}`}
                         </span>
                       </div>
                       <ul
@@ -674,9 +734,11 @@ export function ShopView({
             {isSignedIn
               ? submitting
                 ? 'saving request...'
-                : isFreeTier
-                  ? 'submit topic request'
-                  : `submit & pay with paypal ($${activePackage.priceUsd})`
+                : isClaimingPrize
+                  ? 'claim free express subliminal'
+                  : isFreeTier
+                    ? 'submit topic request'
+                    : `submit & pay with paypal ($${activePackage.priceUsd})`
               : 'sign in to submit request'}
           </button>
         </form>
@@ -728,7 +790,11 @@ export function ShopView({
                 </div>
                 <div className="flex items-baseline justify-between gap-4 text-xs">
                   <span className="text-[#52525B]">payment method</span>
-                  <span className="text-[#1C1C1E]">paypal</span>
+                  <span className="text-[#1C1C1E]">
+                    {isClaimingPrize && unredeemedPrize
+                      ? `monthly listener prize (${formatMonthKeyLabel(unredeemedPrize.monthKey)})`
+                      : 'paypal'}
+                  </span>
                 </div>
                 <div className="flex items-baseline justify-between gap-4 text-xs">
                   <span className="text-[#52525B]">estimated delivery</span>
@@ -740,15 +806,17 @@ export function ShopView({
           <div className="flex items-baseline justify-between">
             <span className="text-sm text-[#52525B]">estimated total</span>
             <span className="font-serif text-3xl text-[#1C1C1E] tabular-nums">
-              {isFreeTier ? 'free' : `$${activePackage.priceUsd}`}
+              {isFreeTier || isClaimingPrize ? 'free' : `$${activePackage.priceUsd}`}
             </span>
           </div>
           <p className="text-xs text-[#71717A] leading-relaxed">
-            {isFreeTier
-              ? 'free requests let you pick a topic only (no audio bed or affirmation choice). finished videos take up to a week and are posted publicly on @sweetenershop on youtube.'
-              : activeTierPaypalUrl
-                ? 'clicking submit opens paypal in a new tab with the exact amount pre-filled, then paste your paypal email or note here so your order is matched quickly. refunds can be done up until the subliminal is received.'
-                : 'the creator has not pasted a paypal.me link yet — you can still submit your request now and pay once the link is added. refunds can be done up until the subliminal is received.'}
+            {isClaimingPrize
+              ? 'as the 1st place monthly listener winner, your express custom subliminal ($10 value) is completely free — pick your topic, audio bed, affirmation voice, and custom details.'
+              : isFreeTier
+                ? 'free requests let you pick a topic only (no audio bed or affirmation choice). finished videos take up to a week and are posted publicly on @sweetenershops on youtube.'
+                : activeTierPaypalUrl
+                  ? 'clicking submit opens paypal in a new tab with the exact amount pre-filled, then paste your paypal email or note here so your order is matched quickly. refunds can be done up until the subliminal is received.'
+                  : 'the creator has not pasted a paypal.me link yet — you can still submit your request now and pay once the link is added. refunds can be done up until the subliminal is received.'}
           </p>
         </aside>
       </section>
@@ -788,19 +856,26 @@ export function ShopView({
           <div className="divide-y divide-[#E8E8EA] border-t border-b border-[#E8E8EA] bg-white">
             {requests.map((req) => {
               const isFree = isFreePackageTier(req.packageTier);
+              const isPrize = req.isPrizeRedemption === true;
               const isPaid = req.paymentVerified === true;
               const note = req.paymentReference || '';
               const refCode = getOrderRefCode(req.id);
               const payUrl = getPayPalCheckoutUrl(paypalSettings, req.packageTier, req.priceUsd);
               const canPay =
-                !isFree && !isPaid && req.status !== 'delivered' && req.status !== 'cancelled';
-              const paymentLabel = isFree
-                ? 'free'
-                : isPaid
-                  ? 'paid · confirmed'
-                  : note
-                    ? 'note submitted'
-                    : 'awaiting payment';
+                !isFree &&
+                !isPrize &&
+                !isPaid &&
+                req.status !== 'delivered' &&
+                req.status !== 'cancelled';
+              const paymentLabel = isPrize
+                ? 'monthly winner prize · free'
+                : isFree
+                  ? 'free'
+                  : isPaid
+                    ? 'paid · confirmed'
+                    : note
+                      ? 'note submitted'
+                      : 'awaiting payment';
 
               return (
                 <div key={req.id} className="p-6 space-y-3">
@@ -815,17 +890,29 @@ export function ShopView({
                         <span aria-hidden="true">·</span>
                         <span>{isFree ? 'youtube upload' : req.audioLayer}</span>
                         <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">{isFree ? 'free' : `$${req.priceUsd}`}</span>
+                        <span className="tabular-nums">
+                          {isPrize
+                            ? 'free (prize)'
+                            : isFree
+                              ? 'free'
+                              : `$${req.priceUsd}`}
+                        </span>
                         {!isFree && (
                           <>
                             <span aria-hidden="true">·</span>
                             <span
-                              className={isPaid ? 'text-[#1C1C1E] font-medium' : 'text-[#71717A]'}
+                              className={
+                                isPaid || isPrize ? 'text-[#1C1C1E] font-medium' : 'text-[#71717A]'
+                              }
                             >
                               {paymentLabel}
                             </span>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">{refCode}</span>
+                            {!isPrize && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="tabular-nums">{refCode}</span>
+                              </>
+                            )}
                           </>
                         )}
                       </div>
@@ -885,7 +972,7 @@ export function ShopView({
                     </p>
                   )}
 
-                  {!isFree && req.status !== 'cancelled' && (
+                  {!isFree && !isPrize && req.status !== 'cancelled' && (
                     <div className="pt-3 border-t border-[#F2F2F3] space-y-2">
                       {editingNoteId === req.id ? (
                         <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">

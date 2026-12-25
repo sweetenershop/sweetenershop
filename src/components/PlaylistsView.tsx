@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Droplets,
+  Link2,
   Play,
   Plus,
   SlidersHorizontal,
@@ -17,14 +18,24 @@ import {
   formatReadableDate,
   getTodayDateKey,
   isRoutineDayListened,
+  type CreatorYouTubeVideo,
   type Playlist,
   type RoutineLog,
   type Subliminal,
 } from '../types';
+import {
+  getPlaylistTheme,
+  PLAYLIST_THEMES,
+  type PlaylistThemeId,
+} from '../lib/playlistThemes';
+import { AddCustomYouTubeModal } from './AddCustomYouTubeModal';
 
 interface PlaylistsViewProps {
   isSignedIn: boolean;
+  playlistTheme: PlaylistThemeId;
+  onChangePlaylistTheme: (theme: PlaylistThemeId) => void;
   subliminals: Subliminal[];
+  savedTracks?: Subliminal[];
   playlists: Playlist[];
   routineLogs: RoutineLog[];
   dailySubliminalIds: string[];
@@ -37,6 +48,15 @@ interface PlaylistsViewProps {
   onCreatePlaylist: (name: string, description: string) => Promise<void>;
   onDeletePlaylist: (playlistId: string) => Promise<void>;
   onToggleTrackInPlaylist: (playlistId: string, subliminalId: string) => Promise<void>;
+  onAddCustomYouTubeVideosToPlaylist: (
+    playlistId: string,
+    videos: CreatorYouTubeVideo[],
+  ) => Promise<boolean>;
+  onCreatePlaylistWithCustomYouTubeVideos: (
+    name: string,
+    description: string,
+    videos: CreatorYouTubeVideo[],
+  ) => Promise<boolean>;
   onToggleCompletedToday: (subliminalId: string) => Promise<void>;
   onToggleCalendarDay: (dateKey: string) => Promise<void>;
   onToggleHydratedToday: () => Promise<void>;
@@ -48,9 +68,91 @@ interface PlaylistsViewProps {
   }) => void;
 }
 
+function ThemePicker({
+  activeTheme,
+  onSelectTheme,
+}: {
+  activeTheme: PlaylistThemeId;
+  onSelectTheme: (theme: PlaylistThemeId) => void;
+}) {
+  return (
+    <div className="space-y-2.5" role="group" aria-label="site theme">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] text-[var(--pl-subtle)]">site theme</span>
+        <span className="text-[11px] text-[var(--pl-muted)]">
+          {getPlaylistTheme(activeTheme).caption}
+        </span>
+      </div>
+      <div className="grid grid-cols-5 gap-2 sm:gap-2.5 max-w-md">
+        {PLAYLIST_THEMES.map((theme) => {
+          const isSelected = theme.id === activeTheme;
+          return (
+            <button
+              key={theme.id}
+              type="button"
+              onClick={() => onSelectTheme(theme.id)}
+              aria-pressed={isSelected}
+              aria-label={`${theme.label} theme`}
+              className="group flex flex-col items-start gap-1.5 text-left cursor-pointer"
+            >
+              <div
+                className={`relative w-full aspect-square overflow-hidden border transition-all ${
+                  isSelected
+                    ? 'border-[var(--pl-ink)] ring-1 ring-[var(--pl-ink)] ring-offset-1 ring-offset-[var(--pl-bg)]'
+                    : 'border-[var(--pl-border-strong)] opacity-80 group-hover:opacity-100'
+                }`}
+              >
+                {theme.imageUrl ? (
+                  <img
+                    src={theme.imageUrl}
+                    alt={`${theme.label} aesthetic preview`}
+                    className={`w-full h-full object-cover ${
+                      theme.id === 'classic'
+                        ? 'object-[50%_38%]'
+                        : theme.id === 'blush'
+                          ? 'object-[50%_28%]'
+                          : theme.id === 'cloud'
+                            ? 'object-[50%_42%]'
+                            : theme.id === 'olive'
+                              ? 'object-[50%_35%]'
+                              : 'object-[50%_32%]'
+                    }`}
+                  />
+                ) : (
+                  <div className="w-full h-full grid grid-cols-2">
+                    <span className="bg-[#FAFAFA]" />
+                    <span className="bg-[#1C1C1E]" />
+                  </div>
+                )}
+                {isSelected && (
+                  <span className="absolute right-1 bottom-1 w-4 h-4 flex items-center justify-center bg-[var(--pl-accent)] text-[var(--pl-accent-ink)]">
+                    <Check className="w-2.5 h-2.5" />
+                  </span>
+                )}
+              </div>
+              <span
+                className={`text-[10px] leading-tight truncate w-full ${
+                  isSelected
+                    ? 'text-[var(--pl-ink)] font-medium'
+                    : 'text-[var(--pl-subtle)] group-hover:text-[var(--pl-ink)]'
+                }`}
+              >
+                {theme.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function PlaylistsView({
   isSignedIn,
+  playlistTheme,
+  onChangePlaylistTheme,
   subliminals,
+  savedTracks = [],
   playlists,
   routineLogs,
   dailySubliminalIds,
@@ -63,12 +165,15 @@ export function PlaylistsView({
   onCreatePlaylist,
   onDeletePlaylist,
   onToggleTrackInPlaylist,
+  onAddCustomYouTubeVideosToPlaylist,
+  onCreatePlaylistWithCustomYouTubeVideos,
   onToggleCompletedToday,
   onToggleCalendarDay,
   onToggleHydratedToday,
   onSaveIntentionToday,
   onOpenPlaylistQueue,
 }: PlaylistsViewProps) {
+  const activeTheme = useMemo(() => getPlaylistTheme(playlistTheme), [playlistTheme]);
   const todayKey = getTodayDateKey();
   const todayLog = useMemo(
     () => routineLogs.find((log) => log.dateKey === todayKey) || null,
@@ -89,6 +194,8 @@ export function PlaylistsView({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [newPlaylistDesc, setNewPlaylistDesc] = useState('');
   const [creating, setCreating] = useState(false);
+  const [youtubeModalOpen, setYoutubeModalOpen] = useState(false);
+  const [youtubeModalPlaylistId, setYoutubeModalPlaylistId] = useState<string | null>(null);
   const [togglingDateKey, setTogglingDateKey] = useState<string | null>(null);
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
@@ -162,8 +269,11 @@ export function PlaylistsView({
   const subliminalMap = useMemo(() => {
     const map = new Map<string, Subliminal>();
     subliminals.forEach((s) => map.set(s.id, s));
+    savedTracks.forEach((s) => {
+      if (!map.has(s.id)) map.set(s.id, s);
+    });
     return map;
-  }, [subliminals]);
+  }, [subliminals, savedTracks]);
 
   const dailyTracks = useMemo(
     () =>
@@ -202,20 +312,50 @@ export function PlaylistsView({
 
   if (!isSignedIn) {
     return (
-      <div className="max-w-6xl mx-auto px-6 pt-16">
-        <div className="bg-white border border-[#E8E8EA] p-12 max-w-2xl mx-auto text-center space-y-5">
-          <p className="text-xs text-[#71717A]">daily routine</p>
-          <h1 className="font-serif text-4xl text-[#1C1C1E]">
-            keep your listening rituals softly synced.
-          </h1>
-          <p className="text-sm text-[#52525B] leading-relaxed max-w-md mx-auto">
+      <div className="max-w-6xl mx-auto px-6 pt-12 pb-16 space-y-10">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+          <div className="space-y-2">
+            <p className="text-xs text-[var(--pl-subtle)]">daily routine</p>
+            <h1 className="font-serif text-[clamp(2.25rem,3.6vw,3.2rem)] text-[var(--pl-ink)] leading-tight">
+              keep your listening rituals softly synced.
+            </h1>
+          </div>
+          {activeTheme.imageUrl && (
+            <div className="playlist-theme-banner relative w-full sm:w-44 aspect-[4/3] sm:aspect-square shrink-0 overflow-hidden border border-[var(--pl-border)] bg-[var(--pl-surface)]">
+              <img
+                src={activeTheme.imageUrl}
+                alt={`${activeTheme.label} mood cover`}
+                className={`w-full h-full object-cover ${
+                  activeTheme.id === 'classic'
+                    ? 'object-[50%_38%]'
+                    : activeTheme.id === 'blush'
+                      ? 'object-[50%_28%]'
+                      : activeTheme.id === 'cloud'
+                        ? 'object-[50%_42%]'
+                        : activeTheme.id === 'olive'
+                          ? 'object-[50%_35%]'
+                          : 'object-[50%_32%]'
+                }`}
+              />
+            </div>
+          )}
+        </div>
+
+        <ThemePicker activeTheme={playlistTheme} onSelectTheme={onChangePlaylistTheme} />
+
+        <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] p-12 max-w-2xl mx-auto text-center space-y-5 transition-colors">
+          <p className="text-xs text-[var(--pl-subtle)]">daily routine</p>
+          <h2 className="font-serif text-4xl text-[var(--pl-ink)]">
+            sign in to save your playlists.
+          </h2>
+          <p className="text-sm text-[var(--pl-muted)] leading-relaxed max-w-md mx-auto">
             sign in with google to choose your daily subliminals, check off daily loops, track how
             many times you&rsquo;ve listened, and organize playlists across devices.
           </p>
           <button
             type="button"
             onClick={onRequireSignIn}
-            className="px-6 py-3 text-sm font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] transition-colors cursor-pointer"
+            className="px-6 py-3 text-sm font-medium bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] transition-colors cursor-pointer"
           >
             sign in with google
           </button>
@@ -246,41 +386,70 @@ export function PlaylistsView({
   }
 
   return (
-    <div className="max-w-6xl mx-auto px-6 pt-12 space-y-16">
-      <div className="space-y-2">
-        <p className="text-xs text-[#71717A]">daily routine</p>
-        <h1 className="font-serif text-[clamp(2.25rem,3.6vw,3.2rem)] text-[#1C1C1E] leading-tight">
-          consistency builds lasting results.
-        </h1>
+    <div className="max-w-6xl mx-auto px-6 pt-12 pb-20 space-y-16">
+      {/* Header + Theme selector + Ambient Aesthetic Photo */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-8">
+        <div className="space-y-6 flex-1 min-w-0">
+          <div className="space-y-2">
+            <p className="text-xs text-[var(--pl-subtle)]">daily routine</p>
+            <h1 className="font-serif text-[clamp(2.25rem,3.6vw,3.2rem)] text-[var(--pl-ink)] leading-tight">
+              consistency builds lasting results.
+            </h1>
+          </div>
+
+          <ThemePicker activeTheme={playlistTheme} onSelectTheme={onChangePlaylistTheme} />
+        </div>
+
+        {activeTheme.imageUrl && (
+          <div className="playlist-theme-banner relative w-full sm:w-56 md:w-52 lg:w-60 aspect-[4/3] sm:aspect-square shrink-0 overflow-hidden border border-[var(--pl-border)] bg-[var(--pl-surface)]">
+            <img
+              src={activeTheme.imageUrl}
+              alt={`${activeTheme.label} aesthetic cover`}
+              className={`w-full h-full object-cover ${
+                activeTheme.id === 'classic'
+                  ? 'object-[50%_38%]'
+                  : activeTheme.id === 'blush'
+                    ? 'object-[50%_28%]'
+                    : activeTheme.id === 'cloud'
+                      ? 'object-[50%_42%]'
+                      : activeTheme.id === 'olive'
+                        ? 'object-[50%_35%]'
+                        : 'object-[50%_32%]'
+              }`}
+            />
+          </div>
+        )}
       </div>
 
       {/* Routine summary row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-6 py-7 border-t border-b border-[#E8E8EA]">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-6 py-7 border-t border-b border-[var(--pl-border)]">
         <div>
-          <p className="text-xs text-[#71717A]">current streak</p>
-          <p className="font-serif text-3xl text-[#1C1C1E] tabular-nums mt-1">
+          <p className="text-xs text-[var(--pl-subtle)]">current streak</p>
+          <p className="font-serif text-3xl text-[var(--pl-ink)] tabular-nums mt-1">
             {streakDays} {streakDays === 1 ? 'day' : 'days'}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#71717A]">listened today</p>
-          <p className="font-serif text-3xl text-[#1C1C1E] tabular-nums mt-1">
+          <p className="text-xs text-[var(--pl-subtle)]">listened today</p>
+          <p className="font-serif text-3xl text-[var(--pl-ink)] tabular-nums mt-1">
             {completedDailyCount} / {dailyTracks.length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#71717A]">total tracked listens</p>
-          <p className="font-serif text-3xl text-[#1C1C1E] tabular-nums mt-1">{totalListens}</p>
+          <p className="text-xs text-[var(--pl-subtle)]">total tracked listens</p>
+          <p className="font-serif text-3xl text-[var(--pl-ink)] tabular-nums mt-1">
+            {totalListens}
+          </p>
         </div>
         <div className="flex flex-col justify-between items-start">
-          <p className="text-xs text-[#71717A]">daily hydration</p>
+          <p className="text-xs text-[var(--pl-subtle)]">daily hydration</p>
           <button
             type="button"
             onClick={() => void onToggleHydratedToday()}
             className={`mt-1.5 px-3.5 py-2 text-xs inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap cursor-pointer ${
               todayLog?.hydrated
-                ? 'bg-[#1C1C1E] border-[#1C1C1E] text-[#FAFAFA]'
-                : 'bg-white border-[#D4D4D8] text-[#1C1C1E] hover:border-[#1C1C1E]'
+                ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
+                : 'bg-[var(--pl-surface)] border-[var(--pl-border-strong)] text-[var(--pl-ink)] hover:border-[var(--pl-ink)]'
             }`}
           >
             <Droplets className="w-3.5 h-3.5" />
@@ -293,8 +462,8 @@ export function PlaylistsView({
       <section className="space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="font-serif text-3xl text-[#1C1C1E]">listening calendar</h2>
-            <p className="text-xs text-[#52525B] tabular-nums">
+            <h2 className="font-serif text-3xl text-[var(--pl-ink)]">listening calendar</h2>
+            <p className="text-xs text-[var(--pl-muted)] tabular-nums">
               {monthListenedCount} {monthListenedCount === 1 ? 'day' : 'days'} crossed off in{' '}
               {calendarMonthLabel} · {totalListenedDays} total{' '}
               {totalListenedDays === 1 ? 'day' : 'days'} listened
@@ -308,26 +477,26 @@ export function PlaylistsView({
               onClick={() => void handleCalendarToggle(todayKey)}
               className={`px-3.5 py-2 text-xs border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-50 ${
                 isTodayCrossedOff
-                  ? 'bg-[#1C1C1E] border-[#1C1C1E] text-[#FAFAFA]'
-                  : 'bg-white border-[#1C1C1E] text-[#1C1C1E] hover:bg-[#F2F2F3]'
+                  ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
+                  : 'bg-[var(--pl-surface)] border-[var(--pl-ink)] text-[var(--pl-ink)] hover:bg-[var(--pl-soft)]'
               }`}
             >
               {isTodayCrossedOff ? <Check className="w-3.5 h-3.5" /> : <X className="w-3.5 h-3.5" />}
               <span>{isTodayCrossedOff ? 'today crossed off' : 'cross off today'}</span>
             </button>
 
-            <div className="inline-flex items-center border border-[#E8E8EA] bg-white">
+            <div className="inline-flex items-center border border-[var(--pl-border)] bg-[var(--pl-surface)]">
               <button
                 type="button"
                 onClick={() =>
                   setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
                 }
                 aria-label="previous month"
-                className="p-2 text-[#52525B] hover:text-[#1C1C1E] hover:bg-[#F2F2F3] transition-colors cursor-pointer"
+                className="p-2 text-[var(--pl-muted)] hover:text-[var(--pl-ink)] hover:bg-[var(--pl-soft)] transition-colors cursor-pointer"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
-              <span className="px-3 text-xs text-[#1C1C1E] min-w-[126px] text-center whitespace-nowrap">
+              <span className="px-3 text-xs text-[var(--pl-ink)] min-w-[126px] text-center whitespace-nowrap">
                 {calendarMonthLabel}
               </span>
               <button
@@ -337,7 +506,7 @@ export function PlaylistsView({
                   setCalendarMonth((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
                 }
                 aria-label="next month"
-                className="p-2 text-[#52525B] hover:text-[#1C1C1E] hover:bg-[#F2F2F3] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                className="p-2 text-[var(--pl-muted)] hover:text-[var(--pl-ink)] hover:bg-[var(--pl-soft)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -347,7 +516,7 @@ export function PlaylistsView({
               <button
                 type="button"
                 onClick={() => setCalendarMonth(currentMonthStart)}
-                className="text-xs text-[#52525B] underline underline-offset-4 hover:text-[#1C1C1E] cursor-pointer whitespace-nowrap"
+                className="text-xs text-[var(--pl-muted)] underline underline-offset-4 hover:text-[var(--pl-ink)] cursor-pointer whitespace-nowrap"
               >
                 current month
               </button>
@@ -355,10 +524,10 @@ export function PlaylistsView({
           </div>
         </div>
 
-        <div className="bg-white border border-[#E8E8EA] p-4 sm:p-5 space-y-3">
+        <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] p-4 sm:p-5 space-y-3 transition-colors">
           <div className="grid grid-cols-7 gap-1.5 sm:gap-2 text-center">
             {['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].map((label) => (
-              <span key={label} className="text-[11px] text-[#71717A] py-1">
+              <span key={label} className="text-[11px] text-[var(--pl-subtle)] py-1">
                 {label}
               </span>
             ))}
@@ -386,12 +555,12 @@ export function PlaylistsView({
                   onClick={() => void handleCalendarToggle(cell.dateKey)}
                   className={`relative min-h-[48px] sm:min-h-[58px] p-1.5 sm:p-2 border transition-colors flex flex-col items-start justify-between text-left tabular-nums ${
                     isFuture
-                      ? 'bg-[#FAFAFA] border-[#F2F2F3] text-[#D4D4D8] cursor-not-allowed'
+                      ? 'bg-[var(--pl-bg)] border-[var(--pl-soft)] text-[var(--pl-faint)] cursor-not-allowed'
                       : isCrossed
-                        ? 'bg-[#1C1C1E] border-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] cursor-pointer'
+                        ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] cursor-pointer'
                         : isToday
-                          ? 'bg-white border-[#1C1C1E] text-[#1C1C1E] hover:bg-[#F2F2F3] cursor-pointer'
-                          : 'bg-white border-[#E8E8EA] text-[#1C1C1E] hover:border-[#1C1C1E] cursor-pointer'
+                          ? 'bg-[var(--pl-surface)] border-[var(--pl-ink)] text-[var(--pl-ink)] hover:bg-[var(--pl-soft)] cursor-pointer'
+                          : 'bg-[var(--pl-surface)] border-[var(--pl-border)] text-[var(--pl-ink)] hover:border-[var(--pl-ink)] cursor-pointer'
                   }`}
                 >
                   <div className="w-full flex items-center justify-between gap-1">
@@ -399,7 +568,7 @@ export function PlaylistsView({
                     {isHydrated && (
                       <Droplets
                         className={`w-2.5 h-2.5 shrink-0 ${
-                          isCrossed ? 'text-[#FAFAFA]/75' : 'text-[#71717A]'
+                          isCrossed ? 'opacity-75' : 'text-[var(--pl-subtle)]'
                         }`}
                       />
                     )}
@@ -417,7 +586,7 @@ export function PlaylistsView({
                         y1="36"
                         x2="36"
                         y2="4"
-                        stroke="rgba(250,250,250,0.42)"
+                        stroke="var(--pl-cross)"
                         strokeWidth="1.75"
                       />
                       <line
@@ -425,7 +594,7 @@ export function PlaylistsView({
                         y1="4"
                         x2="36"
                         y2="36"
-                        stroke="rgba(250,250,250,0.42)"
+                        stroke="var(--pl-cross)"
                         strokeWidth="1.75"
                       />
                     </svg>
@@ -434,9 +603,9 @@ export function PlaylistsView({
                   <span
                     className={`text-[10px] leading-none relative z-10 ${
                       isCrossed
-                        ? 'text-[#FAFAFA]/80'
+                        ? 'opacity-80'
                         : isToday
-                          ? 'text-[#1C1C1E]'
+                          ? 'text-[var(--pl-ink)]'
                           : 'text-transparent'
                     }`}
                   >
@@ -447,7 +616,7 @@ export function PlaylistsView({
             })}
           </div>
 
-          <p className="text-[11px] text-[#71717A] pt-2 border-t border-[#F2F2F3]">
+          <p className="text-[11px] text-[var(--pl-subtle)] pt-2 border-t border-[var(--pl-soft)]">
             tap any day up to today to cross it off manually, or play/check off a subliminal to
             cross off today automatically.
           </p>
@@ -458,25 +627,28 @@ export function PlaylistsView({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-10">
         <div className="lg:col-span-5 space-y-4">
           <div className="space-y-1">
-            <h2 className="font-serif text-2xl text-[#1C1C1E]">today’s intention</h2>
-            <p className="text-xs text-[#71717A]">{formatReadableDate(todayKey)}</p>
+            <h2 className="font-serif text-2xl text-[var(--pl-ink)]">today’s intention</h2>
+            <p className="text-xs text-[var(--pl-subtle)]">{formatReadableDate(todayKey)}</p>
           </div>
-          <form onSubmit={handleIntentionSave} className="space-y-3 bg-white border border-[#E8E8EA] p-5">
+          <form
+            onSubmit={handleIntentionSave}
+            className="space-y-3 bg-[var(--pl-surface)] border border-[var(--pl-border)] p-5 transition-colors"
+          >
             <textarea
               value={intentionDraft}
               onChange={(event) => setIntentionDraft(event.target.value)}
               maxLength={FIELD_LIMITS.intention}
               rows={3}
               placeholder="e.g. i let go of rushing and trust everything unfolds sweetly today."
-              className="w-full text-sm text-[#1C1C1E] placeholder:text-[#A1A1AA] bg-transparent outline-none resize-none"
+              className="w-full text-sm text-[var(--pl-ink)] placeholder:text-[var(--pl-faint)] bg-transparent outline-none resize-none"
             />
-            <div className="flex items-center justify-between pt-3 border-t border-[#F2F2F3]">
-              <span className="text-[11px] text-[#A1A1AA] tabular-nums">
+            <div className="flex items-center justify-between pt-3 border-t border-[var(--pl-soft)]">
+              <span className="text-[11px] text-[var(--pl-faint)] tabular-nums">
                 {intentionDraft.length} / {FIELD_LIMITS.intention}
               </span>
               <button
                 type="submit"
-                className="px-4 py-1.5 text-xs bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] cursor-pointer"
+                className="px-4 py-1.5 text-xs bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] transition-colors cursor-pointer"
               >
                 save intention
               </button>
@@ -486,13 +658,13 @@ export function PlaylistsView({
 
         <div className="lg:col-span-7 space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 className="font-serif text-2xl text-[#1C1C1E]">daily check-in</h2>
+            <h2 className="font-serif text-2xl text-[var(--pl-ink)]">daily check-in</h2>
             <div className="flex items-center gap-4">
               {dailyTracks.length > 0 && (
                 <button
                   type="button"
                   onClick={() => handleOpenDailyQueue(0)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Play className="w-3 h-3 fill-current" />
                   <span>play all</span>
@@ -501,7 +673,7 @@ export function PlaylistsView({
               <button
                 type="button"
                 onClick={() => setChoosingDaily((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 text-xs text-[#1C1C1E] underline underline-offset-4 hover:opacity-70 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs text-[var(--pl-ink)] underline underline-offset-4 hover:opacity-70 cursor-pointer"
               >
                 <SlidersHorizontal className="w-3 h-3" />
                 <span>
@@ -516,16 +688,16 @@ export function PlaylistsView({
           </div>
 
           {choosingDaily && (
-            <div className="bg-[#F2F2F3] border border-[#1C1C1E] p-5 space-y-3">
+            <div className="bg-[var(--pl-soft)] border border-[var(--pl-ink)] p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-xs font-medium text-[#1C1C1E]">
+                <p className="text-xs font-medium text-[var(--pl-ink)]">
                   pick the subliminals you want to listen to every day
                 </p>
                 <div className="flex items-center gap-3 text-[11px]">
                   <button
                     type="button"
                     onClick={() => void onSetDailySubliminals(subliminals.map((s) => s.id))}
-                    className="text-[#52525B] underline underline-offset-4 hover:text-[#1C1C1E] cursor-pointer"
+                    className="text-[var(--pl-muted)] underline underline-offset-4 hover:text-[var(--pl-ink)] cursor-pointer"
                   >
                     select all
                   </button>
@@ -533,14 +705,14 @@ export function PlaylistsView({
                     <button
                       type="button"
                       onClick={() => void onSetDailySubliminals([])}
-                      className="text-[#52525B] underline underline-offset-4 hover:text-[#1C1C1E] cursor-pointer"
+                      className="text-[var(--pl-muted)] underline underline-offset-4 hover:text-[var(--pl-ink)] cursor-pointer"
                     >
                       clear
                     </button>
                   )}
                 </div>
               </div>
-              <div className="bg-white border border-[#E8E8EA] divide-y divide-[#F2F2F3]">
+              <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] divide-y divide-[var(--pl-soft)]">
                 {subliminals.map((track) => {
                   const selected = dailySubliminalIds.includes(track.id);
                   return (
@@ -548,21 +720,21 @@ export function PlaylistsView({
                       key={`pick-${track.id}`}
                       type="button"
                       onClick={() => void onToggleDailySubliminal(track.id)}
-                      className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[#FAFAFA] transition-colors cursor-pointer"
+                      className="w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--pl-bg)] transition-colors cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <span
                           className={`w-4 h-4 shrink-0 flex items-center justify-center border ${
                             selected
-                              ? 'bg-[#1C1C1E] border-[#1C1C1E] text-[#FAFAFA]'
-                              : 'border-[#D4D4D8] bg-white'
+                              ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
+                              : 'border-[var(--pl-border-strong)] bg-[var(--pl-surface)]'
                           }`}
                         >
                           {selected && <Check className="w-2.5 h-2.5" />}
                         </span>
-                        <span className="text-xs text-[#1C1C1E] truncate">{track.title}</span>
+                        <span className="text-xs text-[var(--pl-ink)] truncate">{track.title}</span>
                       </div>
-                      <span className="text-[11px] text-[#71717A] shrink-0">
+                      <span className="text-[11px] text-[var(--pl-subtle)] shrink-0">
                         {selected ? 'in daily list' : track.category}
                       </span>
                     </button>
@@ -573,11 +745,11 @@ export function PlaylistsView({
           )}
 
           {dailyTracks.length === 0 ? (
-            <div className="bg-white border border-[#E8E8EA] p-8 text-center space-y-3">
-              <p className="font-serif italic text-2xl text-[#1C1C1E]">
+            <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] p-8 text-center space-y-3 transition-colors">
+              <p className="font-serif italic text-2xl text-[var(--pl-ink)]">
                 no daily subliminals chosen yet
               </p>
-              <p className="text-xs text-[#71717A] max-w-sm mx-auto leading-relaxed">
+              <p className="text-xs text-[var(--pl-subtle)] max-w-sm mx-auto leading-relaxed">
                 choose the specific subliminals you plan to listen to each day instead of stacking
                 the whole library.
               </p>
@@ -585,14 +757,14 @@ export function PlaylistsView({
                 <button
                   type="button"
                   onClick={() => setChoosingDaily(true)}
-                  className="px-4 py-2 text-xs bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] transition-colors cursor-pointer"
+                  className="px-4 py-2 text-xs bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] transition-colors cursor-pointer"
                 >
                   choose daily subliminals
                 </button>
               )}
             </div>
           ) : (
-            <div className="bg-white border border-[#E8E8EA] divide-y divide-[#F2F2F3]">
+            <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] divide-y divide-[var(--pl-soft)] transition-colors">
               {dailyTracks.map((track, idx) => {
                 const checked = todayLog?.completedIds.includes(track.id) || false;
                 const trackListens = listenCounts[track.id] || 0;
@@ -609,8 +781,8 @@ export function PlaylistsView({
                       <span
                         className={`w-5 h-5 shrink-0 flex items-center justify-center border transition-colors ${
                           checked
-                            ? 'bg-[#1C1C1E] border-[#1C1C1E] text-[#FAFAFA]'
-                            : 'border-[#D4D4D8] bg-white group-hover:border-[#1C1C1E]'
+                            ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
+                            : 'border-[var(--pl-border-strong)] bg-[var(--pl-surface)] group-hover:border-[var(--pl-ink)]'
                         }`}
                       >
                         {checked && <Check className="w-3 h-3" />}
@@ -618,12 +790,12 @@ export function PlaylistsView({
                       <div className="min-w-0">
                         <p
                           className={`text-sm truncate ${
-                            checked ? 'text-[#71717A] line-through' : 'text-[#1C1C1E]'
+                            checked ? 'text-[var(--pl-subtle)] line-through' : 'text-[var(--pl-ink)]'
                           }`}
                         >
                           {track.title}
                         </p>
-                        <p className="text-xs text-[#A1A1AA] tabular-nums">
+                        <p className="text-xs text-[var(--pl-faint)] tabular-nums">
                           {track.category} · {track.durationLabel} · {trackListens}{' '}
                           {trackListens === 1 ? 'listen' : 'listens'}
                         </p>
@@ -633,7 +805,7 @@ export function PlaylistsView({
                       type="button"
                       onClick={() => handleOpenDailyQueue(idx)}
                       aria-label={`play ${track.title}`}
-                      className="p-2 text-[#52525B] hover:text-[#1C1C1E] hover:bg-[#F2F2F3] transition-colors shrink-0 cursor-pointer"
+                      className="p-2 text-[var(--pl-muted)] hover:text-[var(--pl-ink)] hover:bg-[var(--pl-soft)] transition-colors shrink-0 cursor-pointer"
                     >
                       <Play className="w-3.5 h-3.5" />
                     </button>
@@ -646,16 +818,16 @@ export function PlaylistsView({
       </section>
 
       {/* Automatic listen tracker */}
-      <section className="pt-14 border-t border-[#E8E8EA] space-y-6">
+      <section className="pt-14 border-t border-[var(--pl-border)] space-y-6">
         <div className="space-y-1">
-          <h2 className="font-serif text-3xl text-[#1C1C1E]">listen tracker</h2>
-          <p className="text-sm text-[#52525B]">
+          <h2 className="font-serif text-3xl text-[var(--pl-ink)]">listen tracker</h2>
+          <p className="text-sm text-[var(--pl-muted)]">
             automatically tracks how many times you&rsquo;ve listened whenever you play a subliminal
             on this page or check it off for the day.
           </p>
         </div>
 
-        <div className="bg-white border border-[#E8E8EA] divide-y divide-[#F2F2F3]">
+        <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] divide-y divide-[var(--pl-soft)] transition-colors">
           {trackedSubliminals.map((track) => {
             const count = listenCounts[track.id] || 0;
             return (
@@ -668,22 +840,22 @@ export function PlaylistsView({
                   onClick={() => handlePlayTrack(track)}
                   className="text-left min-w-0 flex-1 group cursor-pointer"
                 >
-                  <p className="text-sm text-[#1C1C1E] group-hover:opacity-70 transition-opacity truncate">
+                  <p className="text-sm text-[var(--pl-ink)] group-hover:opacity-70 transition-opacity truncate">
                     {track.title}
                   </p>
-                  <p className="text-xs text-[#A1A1AA] tabular-nums">
+                  <p className="text-xs text-[var(--pl-faint)] tabular-nums">
                     {track.category} · {track.durationLabel}
                   </p>
                 </button>
                 <div className="flex items-center gap-4 shrink-0">
-                  <span className="text-sm font-serif text-[#1C1C1E] tabular-nums">
+                  <span className="text-sm font-serif text-[var(--pl-ink)] tabular-nums">
                     {count} {count === 1 ? 'listen' : 'listens'}
                   </span>
                   <button
                     type="button"
                     onClick={() => handlePlayTrack(track)}
                     aria-label={`play and log ${track.title}`}
-                    className="p-2 text-[#52525B] hover:text-[#1C1C1E] hover:bg-[#F2F2F3] transition-colors cursor-pointer"
+                    className="p-2 text-[var(--pl-muted)] hover:text-[var(--pl-ink)] hover:bg-[var(--pl-soft)] transition-colors cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
                   </button>
@@ -695,22 +867,33 @@ export function PlaylistsView({
       </section>
 
       {/* Custom playlists */}
-      <section className="pt-14 border-t border-[#E8E8EA] space-y-8">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+      <section className="pt-14 border-t border-[var(--pl-border)] space-y-8">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="font-serif text-3xl text-[#1C1C1E]">curated playlists</h2>
-            <p className="text-sm text-[#52525B]">
+            <h2 className="font-serif text-3xl text-[var(--pl-ink)]">curated playlists</h2>
+            <p className="text-sm text-[var(--pl-muted)]">
               group tracks for morning getting-ready, quiet study, or overnight sleep loops.
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setYoutubeModalPlaylistId(null);
+              setYoutubeModalOpen(true);
+            }}
+            className="px-4 py-2 text-xs font-medium bg-[var(--pl-surface)] border border-[var(--pl-ink)] text-[var(--pl-ink)] hover:bg-[var(--pl-accent)] hover:border-[var(--pl-accent)] hover:text-[var(--pl-accent-ink)] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap self-start md:self-auto cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>add from youtube link</span>
+          </button>
         </div>
 
         <form
           onSubmit={handleCreatePlaylist}
-          className="bg-white border border-[#E8E8EA] p-5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
+          className="bg-[var(--pl-surface)] border border-[var(--pl-border)] p-5 grid grid-cols-1 md:grid-cols-12 gap-3 items-end transition-colors"
         >
           <label className="md:col-span-4 space-y-1 block">
-            <span className="text-xs text-[#52525B]">playlist name</span>
+            <span className="text-xs text-[var(--pl-muted)]">playlist name</span>
             <input
               type="text"
               value={newPlaylistName}
@@ -718,25 +901,25 @@ export function PlaylistsView({
               maxLength={FIELD_LIMITS.playlistName}
               placeholder="e.g. overnight soft loop"
               required
-              className="w-full px-3 py-2 text-sm border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
+              className="w-full px-3 py-2 text-sm bg-[var(--pl-surface)] text-[var(--pl-ink)] placeholder:text-[var(--pl-faint)] border border-[var(--pl-border-strong)] focus:border-[var(--pl-ink)] outline-none"
             />
           </label>
           <label className="md:col-span-6 space-y-1 block">
-            <span className="text-xs text-[#52525B]">short note (optional)</span>
+            <span className="text-xs text-[var(--pl-muted)]">short note (optional)</span>
             <input
               type="text"
               value={newPlaylistDesc}
               onChange={(event) => setNewPlaylistDesc(event.target.value)}
               maxLength={FIELD_LIMITS.playlistDescription}
               placeholder="quiet rain tracks for deep sleep..."
-              className="w-full px-3 py-2 text-sm border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
+              className="w-full px-3 py-2 text-sm bg-[var(--pl-surface)] text-[var(--pl-ink)] placeholder:text-[var(--pl-faint)] border border-[var(--pl-border-strong)] focus:border-[var(--pl-ink)] outline-none"
             />
           </label>
           <div className="md:col-span-2">
             <button
               type="submit"
               disabled={!newPlaylistName.trim() || creating}
-              className="w-full px-4 py-2 text-sm bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="w-full px-4 py-2 text-sm bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] disabled:opacity-40 inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
             >
               <Plus className="w-4 h-4" />
               <span>create</span>
@@ -745,9 +928,9 @@ export function PlaylistsView({
         </form>
 
         {playlists.length === 0 ? (
-          <div className="bg-white border border-[#E8E8EA] p-10 text-center space-y-1.5">
-            <p className="font-serif italic text-2xl text-[#1C1C1E]">no playlists yet</p>
-            <p className="text-xs text-[#71717A]">
+          <div className="bg-[var(--pl-surface)] border border-[var(--pl-border)] p-10 text-center space-y-1.5 transition-colors">
+            <p className="font-serif italic text-2xl text-[var(--pl-ink)]">no playlists yet</p>
+            <p className="text-xs text-[var(--pl-subtle)]">
               create a playlist above or save tracks directly from any subliminal sheet.
             </p>
           </div>
@@ -760,32 +943,32 @@ export function PlaylistsView({
               return (
                 <article
                   key={pl.id}
-                  className="bg-white border border-[#E8E8EA] p-6 space-y-4 flex flex-col justify-between"
+                  className="bg-[var(--pl-surface)] border border-[var(--pl-border)] p-6 space-y-4 flex flex-col justify-between transition-colors"
                 >
                   <div className="space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div>
-                        <h3 className="font-serif text-2xl text-[#1C1C1E]">{pl.name}</h3>
+                        <h3 className="font-serif text-2xl text-[var(--pl-ink)]">{pl.name}</h3>
                         {pl.description && (
-                          <p className="text-xs text-[#52525B] mt-1">{pl.description}</p>
+                          <p className="text-xs text-[var(--pl-muted)] mt-1">{pl.description}</p>
                         )}
                       </div>
                       <button
                         type="button"
                         onClick={() => void onDeletePlaylist(pl.id)}
                         aria-label={`delete ${pl.name}`}
-                        className="p-1.5 text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+                        className="p-1.5 text-[var(--pl-subtle)] hover:text-[var(--pl-ink)] cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
 
                     {tracks.length === 0 ? (
-                      <p className="text-xs text-[#A1A1AA] py-4 border-t border-[#F2F2F3]">
+                      <p className="text-xs text-[var(--pl-faint)] py-4 border-t border-[var(--pl-soft)]">
                         open any subliminal in the library and click “save to playlist”.
                       </p>
                     ) : (
-                      <div className="divide-y divide-[#F2F2F3] border-t border-[#F2F2F3]">
+                      <div className="divide-y divide-[var(--pl-soft)] border-t border-[var(--pl-soft)]">
                         {tracks.map((track, idx) => {
                           const count = listenCounts[track.id] || 0;
                           return (
@@ -796,24 +979,24 @@ export function PlaylistsView({
                               <button
                                 type="button"
                                 onClick={() => handleOpenPlaylistQueue(pl.id, idx)}
-                                className="flex items-center gap-2.5 text-left text-sm text-[#1C1C1E] hover:opacity-70 transition-opacity truncate flex-1 min-w-0 cursor-pointer"
+                                className="flex items-center gap-2.5 text-left text-sm text-[var(--pl-ink)] hover:opacity-70 transition-opacity truncate flex-1 min-w-0 cursor-pointer"
                               >
                                 <span className="w-4 shrink-0 flex items-center justify-center">
-                                  <span className="text-[11px] text-[#A1A1AA] tabular-nums group-hover:hidden">
+                                  <span className="text-[11px] text-[var(--pl-faint)] tabular-nums group-hover:hidden">
                                     {idx + 1}
                                   </span>
-                                  <Play className="w-3 h-3 text-[#1C1C1E] fill-current hidden group-hover:block" />
+                                  <Play className="w-3 h-3 text-[var(--pl-ink)] fill-current hidden group-hover:block" />
                                 </span>
                                 <span className="truncate">{track.title}</span>
                               </button>
-                              <span className="text-xs text-[#A1A1AA] tabular-nums shrink-0">
+                              <span className="text-xs text-[var(--pl-faint)] tabular-nums shrink-0">
                                 {count} {count === 1 ? 'listen' : 'listens'} · {track.durationLabel}
                               </span>
                               <button
                                 type="button"
                                 onClick={() => void onToggleTrackInPlaylist(pl.id, track.id)}
                                 aria-label={`remove ${track.title} from ${pl.name}`}
-                                className="p-1 text-[#A1A1AA] hover:text-[#1C1C1E] cursor-pointer"
+                                className="p-1 text-[var(--pl-faint)] hover:text-[var(--pl-ink)] cursor-pointer"
                               >
                                 <X className="w-3 h-3" />
                               </button>
@@ -824,15 +1007,28 @@ export function PlaylistsView({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#F2F2F3]">
-                    <p className="text-xs text-[#71717A] tabular-nums">
-                      {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
-                    </p>
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--pl-soft)]">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <p className="text-xs text-[var(--pl-subtle)] tabular-nums shrink-0">
+                        {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setYoutubeModalPlaylistId(pl.id);
+                          setYoutubeModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs text-[var(--pl-muted)] hover:text-[var(--pl-ink)] underline underline-offset-4 whitespace-nowrap cursor-pointer"
+                      >
+                        <Link2 className="w-3 h-3" />
+                        <span>add url</span>
+                      </button>
+                    </div>
                     {tracks.length > 0 && (
                       <button
                         type="button"
                         onClick={() => handleOpenPlaylistQueue(pl.id, 0)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] transition-colors whitespace-nowrap cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] transition-colors whitespace-nowrap cursor-pointer"
                       >
                         <Play className="w-3 h-3 fill-current" />
                         <span>play playlist</span>
@@ -845,6 +1041,15 @@ export function PlaylistsView({
           </div>
         )}
       </section>
+
+      <AddCustomYouTubeModal
+        isOpen={youtubeModalOpen}
+        playlists={playlists}
+        initialPlaylistId={youtubeModalPlaylistId}
+        onClose={() => setYoutubeModalOpen(false)}
+        onAddVideosToPlaylist={onAddCustomYouTubeVideosToPlaylist}
+        onCreatePlaylistWithVideos={onCreatePlaylistWithCustomYouTubeVideos}
+      />
     </div>
   );
 }

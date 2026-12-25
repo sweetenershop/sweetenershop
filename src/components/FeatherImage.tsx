@@ -7,6 +7,7 @@ interface FeatherImageProps {
   alt: string;
   aspectClass?: string;
   feathered?: boolean;
+  tinted?: boolean;
   className?: string;
   imgClassName?: string;
 }
@@ -17,6 +18,7 @@ export function FeatherImage({
   alt,
   aspectClass = 'aspect-video',
   feathered = true,
+  tinted = true,
   className = '',
   imgClassName = '',
 }: FeatherImageProps) {
@@ -51,14 +53,14 @@ export function FeatherImage({
 
   return (
     <div
-      className={`${aspectClass} ${feathered ? 'feather-frame' : 'overflow-hidden bg-white'} ${className}`}
+      className={`${aspectClass} ${tinted ? 'themed-photo' : ''} ${feathered ? 'feather-frame' : 'overflow-hidden bg-white'} ${className}`}
     >
       <img
         src={currentSrc}
         alt={alt}
         referrerPolicy="no-referrer"
         onError={handleError}
-        className={`w-full h-full object-cover grayscale contrast-[0.98] transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${imgClassName}`}
+        className={`w-full h-full object-cover grayscale contrast-[0.98] transition-[transform,filter] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${imgClassName}`}
       />
     </div>
   );

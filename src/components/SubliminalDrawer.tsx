@@ -132,7 +132,7 @@ export function SubliminalDrawer({
             </h2>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {isAdmin && onEditInStudio && (
+            {isAdmin && onEditInStudio && !subliminal.id.startsWith('yt-') && (
               <button
                 type="button"
                 onClick={() => onEditInStudio(subliminal)}
@@ -173,12 +173,13 @@ export function SubliminalDrawer({
                 alt={subliminal.title}
                 aspectClass="aspect-video"
                 feathered={!subliminal.thumbnailUrl.includes('i.ytimg.com')}
+                tinted={false}
               />
               <div className="px-5 py-4 border-t border-[#F2F2F3] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-xs text-[#52525B] leading-relaxed">
                   {isAdmin
                     ? 'paste the exact youtube url in creator studio to activate the live embedded player.'
-                    : 'open directly on @sweetenershop while the creator links the embedded video stream.'}
+                    : 'open directly on @sweetenershops while the creator links the embedded video stream.'}
                 </p>
                 <div className="flex items-center gap-2 shrink-0">
                   {isAdmin && onEditInStudio ? (

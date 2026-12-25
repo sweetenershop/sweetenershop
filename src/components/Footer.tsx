@@ -33,7 +33,7 @@ export function Footer({ onSelectView, dark = false }: FooterProps) {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs text-[#1C1C1E] underline underline-offset-4 hover:opacity-70 transition-opacity"
                 >
-                  <span>youtube.com/@sweetenershop</span>
+                  <span>youtube.com/@sweetenershops</span>
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
                 </a>
                 <a

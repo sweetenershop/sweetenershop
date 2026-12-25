@@ -55,6 +55,16 @@ service cloud.firestore {
       );
     }
 
+    function isValidOptionalYouTubeUrl(val, maxLen) {
+      return val is string && val.size() <= maxLen && (
+        val == '' ||
+        val.matches('^https://youtube\\.com/.*') ||
+        val.matches('^https://www\\.youtube\\.com/.*') ||
+        val.matches('^https://m\\.youtube\\.com/.*') ||
+        val.matches('^https://youtu\\.be/.*')
+      );
+    }
+
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'ariana.zamora1999@gmail.com' ||
@@ -125,6 +135,7 @@ service cloud.firestore {
           'priceUsd', 'audioLayer', 'perspective', 'details',
           'status', 'creatorNote', 'deliveryUrl',
           'paymentReference', 'paymentVerified',
+          'rewardMonthKey', 'isPrizeRedemption',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
@@ -135,17 +146,49 @@ service cloud.firestore {
         && isValidString(data.audioLayer, 1, 100)
         && data.perspective in ['i am', 'you are', 'mixed']
         && (
-          (data.packageTier in ['free', 'free topic'] && data.priceUsd == 0 && data.details == '') ||
-          (data.packageTier == 'standard' && data.priceUsd == 5 && isValidString(data.details, 1, 1500)) ||
-          (data.packageTier == 'express' && data.priceUsd == 10 && isValidString(data.details, 1, 1500)) ||
-          (data.packageTier == 'deluxe' && data.priceUsd == 15 && isValidString(data.details, 1, 1500)) ||
-          (data.packageTier in ['single focus', 'deluxe bundle', 'whispered solo'] && isValidString(data.details, 1, 1500))
+          (data.packageTier in ['free', 'free topic'] && data.priceUsd == 0 && data.details == '' && (!('isPrizeRedemption' in data) || data.isPrizeRedemption == false)) ||
+          (data.packageTier == 'standard' && data.priceUsd == 5 && isValidString(data.details, 1, 1500) && (!('isPrizeRedemption' in data) || data.isPrizeRedemption == false)) ||
+          (data.packageTier == 'express' && data.priceUsd == 10 && isValidString(data.details, 1, 1500) && (!('isPrizeRedemption' in data) || data.isPrizeRedemption == false)) ||
+          (data.packageTier == 'express' && data.priceUsd == 0 && isValidString(data.details, 1, 1500) && ('isPrizeRedemption' in data) && data.isPrizeRedemption == true && ('rewardMonthKey' in data) && data.rewardMonthKey is string && data.rewardMonthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$')) ||
+          (data.packageTier == 'deluxe' && data.priceUsd == 15 && isValidString(data.details, 1, 1500) && (!('isPrizeRedemption' in data) || data.isPrizeRedemption == false)) ||
+          (data.packageTier in ['single focus', 'deluxe bundle', 'whispered solo'] && isValidString(data.details, 1, 1500) && (!('isPrizeRedemption' in data) || data.isPrizeRedemption == false))
         )
         && data.status in ['pending', 'scripting', 'layering', 'delivered', 'cancelled']
         && isValidString(data.creatorNote, 0, 600)
         && isValidOptionalUrl(data.deliveryUrl, 300)
         && (!('paymentReference' in data) || isValidString(data.paymentReference, 0, 160))
         && (!('paymentVerified' in data) || data.paymentVerified is bool)
+        && (!('rewardMonthKey' in data) || (data.rewardMonthKey is string && (data.rewardMonthKey == '' || data.rewardMonthKey.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'))))
+        && (!('isPrizeRedemption' in data) || data.isPrizeRedemption is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonthKey(val) {
+      return val is string && val.size() == 7 && val.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+
+    function isValidMonthlyWinner(data, monthKey) {
+      return data.keys().hasAll([
+          'monthKey', 'winnerUid', 'winnerDisplayName', 'winnerHandle',
+          'totalListens', 'prizeTier', 'redeemed', 'redeemedRequestId',
+          'awardedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'monthKey', 'winnerUid', 'winnerDisplayName', 'winnerHandle',
+          'totalListens', 'prizeTier', 'redeemed', 'redeemedRequestId',
+          'awardedBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidMonthKey(monthKey)
+        && data.monthKey == monthKey
+        && isValidId(data.winnerUid)
+        && isValidString(data.winnerDisplayName, 1, 80)
+        && isValidString(data.winnerHandle, 0, 32)
+        && data.totalListens is int && data.totalListens >= 0
+        && data.prizeTier == 'express'
+        && data.redeemed is bool
+        && (data.redeemedRequestId == '' || isValidId(data.redeemedRequestId))
+        && isValidId(data.awardedBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -171,7 +214,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'handle', 'displayName', 'bio',
-          'avatarUrl', 'websiteUrl', 'followersCount', 'totalListens', 'deactivated', 'createdAt', 'updatedAt'
+          'avatarUrl', 'websiteUrl', 'followersCount', 'totalListens', 'isCreator', 'deactivated', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 30
@@ -182,6 +225,7 @@ service cloud.firestore {
         && isValidOptionalUrl(data.websiteUrl, 200)
         && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0))
         && (!('totalListens' in data) || (data.totalListens is int && data.totalListens >= 0))
+        && (!('isCreator' in data) || data.isCreator is bool)
         && (!('deactivated' in data) || data.deactivated is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -309,6 +353,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'displayName', 'email', 'dailyGoalMinutes',
           'reminderNote', 'dailySubliminalIds', 'listenCounts',
+          'privacyPolicyAccepted', 'privacyPolicyAcceptedAt',
           'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
@@ -319,6 +364,8 @@ service cloud.firestore {
         && isValidString(data.reminderNote, 0, 200)
         && (!('dailySubliminalIds' in data) || isBoundedStringList(data.dailySubliminalIds, 50))
         && (!('listenCounts' in data) || (data.listenCounts is map && data.listenCounts.size() <= 100))
+        && (!('privacyPolicyAccepted' in data) || data.privacyPolicyAccepted is bool)
+        && (!('privacyPolicyAcceptedAt' in data) || data.privacyPolicyAcceptedAt is timestamp)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -336,6 +383,54 @@ service cloud.firestore {
         && isValidString(data.name, 1, 80)
         && isValidString(data.description, 0, 240)
         && isBoundedStringList(data.subliminalIds, 50)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSavedTrack(data, userId, trackId) {
+      return data.keys().hasAll([
+          'ownerId', 'youtubeId', 'title', 'creatorId', 'creatorName',
+          'creatorHandle', 'category', 'durationLabel', 'youtubeUrl',
+          'thumbnailUrl', 'tagline', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'youtubeId', 'title', 'creatorId', 'creatorName',
+          'creatorHandle', 'category', 'durationLabel', 'youtubeUrl',
+          'thumbnailUrl', 'tagline', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == userId
+        && data.youtubeId is string && data.youtubeId.matches('^[a-zA-Z0-9_-]{11}$')
+        && trackId == 'yt-' + data.youtubeId
+        && isValidString(data.title, 1, 120)
+        && data.creatorId is string && data.creatorId.size() >= 2 && data.creatorId.size() <= 64
+        && data.creatorId.matches('^[a-z0-9-]+$')
+        && isValidString(data.creatorName, 1, 80)
+        && isValidString(data.creatorHandle, 1, 60)
+        && data.category in ['face', 'body', 'mindset', 'boosters']
+        && isValidString(data.durationLabel, 1, 20)
+        && isValidOptionalUrl(data.youtubeUrl, 300) && data.youtubeUrl.size() >= 1
+        && isValidOptionalUrl(data.thumbnailUrl, 400) && data.thumbnailUrl.size() >= 1
+        && isValidString(data.tagline, 0, 240)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreatorRequest(data) {
+      return data.keys().hasAll([
+          'ownerId', 'creatorName', 'youtubeHandle', 'youtubeUrl',
+          'note', 'status', 'votesCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'creatorName', 'youtubeHandle', 'youtubeUrl',
+          'note', 'status', 'votesCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidString(data.creatorName, 1, 80)
+        && isValidString(data.youtubeHandle, 0, 60)
+        && isValidOptionalYouTubeUrl(data.youtubeUrl, 300)
+        && isValidString(data.note, 0, 240)
+        && data.status in ['requested', 'added', 'declined']
+        && data.votesCount is int && data.votesCount >= 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -478,7 +573,21 @@ service cloud.firestore {
         && incoming().paymentReference == ''
         && incoming().paymentVerified == false
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          !('isPrizeRedemption' in incoming()) ||
+          incoming().isPrizeRedemption == false ||
+          (
+            incoming().isPrizeRedemption == true
+            && incoming().packageTier == 'express'
+            && incoming().priceUsd == 0
+            && exists(/databases/$(database)/documents/monthlyWinners/$(incoming().rewardMonthKey))
+            && get(/databases/$(database)/documents/monthlyWinners/$(incoming().rewardMonthKey)).data.winnerUid == request.auth.uid
+            && get(/databases/$(database)/documents/monthlyWinners/$(incoming().rewardMonthKey)).data.redeemed == false
+            && getAfter(/databases/$(database)/documents/monthlyWinners/$(incoming().rewardMonthKey)).data.redeemed == true
+            && getAfter(/databases/$(database)/documents/monthlyWinners/$(incoming().rewardMonthKey)).data.redeemedRequestId == requestId
+          )
+        );
       allow update: if isVerified()
         && isValidId(requestId)
         && isValidCustomRequest(incoming())
@@ -497,10 +606,11 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'topic', 'audioLayer', 'perspective', 'details', 'updatedAt'
             ])) ||
-          // Owner submits PayPal email/note for order matching (cannot self-verify)
+          // Owner submits PayPal email/note for paid order matching (cannot self-verify or alter prize redemptions)
           (existing().ownerId == request.auth.uid
             && existing().status != 'cancelled'
             && !(existing().packageTier in ['free', 'free topic'])
+            && (!('isPrizeRedemption' in existing()) || existing().isPrizeRedemption == false)
             && ('paymentReference' in incoming())
             && isValidString(incoming().paymentReference, 0, 160)
             && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -517,6 +627,110 @@ service cloud.firestore {
       allow delete: if isVerified() && isValidId(requestId) && (
         isAdmin() || (existing().ownerId == request.auth.uid && existing().status in ['pending', 'cancelled'])
       );
+    }
+
+    // ---------------------------------------------------------
+    // Monthly Top Listener Winners (Free Express Subliminal Prize)
+    // ---------------------------------------------------------
+    match /monthlyWinners/{monthKey} {
+      allow get: if isValidMonthKey(monthKey);
+      allow list: if true;
+      allow create: if isAdmin()
+        && isValidMonthlyWinner(incoming(), monthKey)
+        && incoming().awardedBy == request.auth.uid
+        && incoming().redeemed == false
+        && incoming().redeemedRequestId == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidMonthlyWinner(incoming(), monthKey)
+        && incoming().monthKey == existing().monthKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'winnerUid', 'winnerDisplayName', 'winnerHandle', 'totalListens',
+            'redeemed', 'redeemedRequestId', 'awardedBy', 'updatedAt'
+          ])) ||
+          (existing().winnerUid == request.auth.uid
+            && existing().redeemed == false
+            && incoming().redeemed == true
+            && isValidId(incoming().redeemedRequestId)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'redeemed', 'redeemedRequestId', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/customRequests/$(incoming().redeemedRequestId))
+            && getAfter(/databases/$(database)/documents/customRequests/$(incoming().redeemedRequestId)).data.ownerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/customRequests/$(incoming().redeemedRequestId)).data.packageTier == 'express'
+            && getAfter(/databases/$(database)/documents/customRequests/$(incoming().redeemedRequestId)).data.priceUsd == 0
+            && getAfter(/databases/$(database)/documents/customRequests/$(incoming().redeemedRequestId)).data.isPrizeRedemption == true
+            && getAfter(/databases/$(database)/documents/customRequests/$(incoming().redeemedRequestId)).data.rewardMonthKey == monthKey)
+        );
+      allow delete: if isAdmin() && isValidMonthKey(monthKey);
+    }
+
+    // ---------------------------------------------------------
+    // Community Subliminal Creator Requests (with Demand Votes)
+    // ---------------------------------------------------------
+    match /creatorRequests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if true;
+      allow create: if isVerified()
+        && isNotModerated()
+        && isValidId(requestId)
+        && isValidCreatorRequest(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'requested'
+        && incoming().votesCount == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/creatorRequests/$(requestId)/votes/$(request.auth.uid));
+      allow update: if isVerified()
+        && isValidId(requestId)
+        && isValidCreatorRequest(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin()
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isNotModerated()
+            && incoming().updatedAt == existing().updatedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['votesCount'])
+            && (
+              (!exists(/databases/$(database)/documents/creatorRequests/$(requestId)/votes/$(request.auth.uid))
+                && existsAfter(/databases/$(database)/documents/creatorRequests/$(requestId)/votes/$(request.auth.uid))
+                && incoming().votesCount == existing().votesCount + 1) ||
+              (exists(/databases/$(database)/documents/creatorRequests/$(requestId)/votes/$(request.auth.uid))
+                && !existsAfter(/databases/$(database)/documents/creatorRequests/$(requestId)/votes/$(request.auth.uid))
+                && existing().votesCount >= 1
+                && incoming().votesCount == existing().votesCount - 1)
+            ))
+        );
+      allow delete: if isVerified() && isValidId(requestId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      match /votes/{voterUid} {
+        allow get: if isVerified() && isValidId(requestId) && isValidId(voterUid);
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(voterUid)
+          && isNotModerated()
+          && isValidId(requestId)
+          && isValidId(voterUid)
+          && incoming().keys().hasAll(['ownerId', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'createdAt'])
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && existsAfter(/databases/$(database)/documents/creatorRequests/$(requestId))
+          && getAfter(/databases/$(database)/documents/creatorRequests/$(requestId)).data.votesCount >= 1;
+        allow update: if false;
+        allow delete: if isOwner(voterUid)
+          && isValidId(requestId)
+          && isValidId(voterUid)
+          && exists(/databases/$(database)/documents/creatorRequests/$(requestId))
+          && getAfter(/databases/$(database)/documents/creatorRequests/$(requestId)).data.votesCount >= 0;
+      }
     }
 
     // ---------------------------------------------------------
@@ -543,6 +757,8 @@ service cloud.firestore {
         && isValidPublicProfile(incoming(), profileUid)
         && (!('followersCount' in incoming()) || incoming().followersCount == 0)
         && (!('totalListens' in incoming()) || incoming().totalListens == 0)
+        && (!('isCreator' in incoming()) || incoming().isCreator == false || isAdmin())
+        && (incoming().handle != 'sweetenershop' || isAdmin())
         && (!('deactivated' in incoming()) || incoming().deactivated == false)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -554,9 +770,15 @@ service cloud.firestore {
         && (
           (isOwner(profileUid)
             && incoming().updatedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'deactivated', 'updatedAt'
-            ])) ||
+            && (incoming().handle != 'sweetenershop' || isAdmin())
+            && (
+              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'isCreator', 'deactivated', 'updatedAt'
+              ])) ||
+              (!isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'deactivated', 'updatedAt'
+              ]))
+            )) ||
           (request.auth.uid != profileUid
             && incoming().updatedAt == existing().updatedAt
             && incoming().diff(existing()).affectedKeys().hasOnly(['followersCount'])
@@ -857,6 +1079,9 @@ service cloud.firestore {
         allow create: if isOwner(userId)
           && isValidId(profileId)
           && isValidPrivateProfile(incoming(), userId)
+          && (!('privacyPolicyAccepted' in incoming()) || incoming().privacyPolicyAccepted == false || (
+            incoming().privacyPolicyAccepted == true && incoming().privacyPolicyAcceptedAt == request.time
+          ))
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
         allow update: if isOwner(userId)
@@ -867,7 +1092,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'dailyGoalMinutes', 'reminderNote',
-            'dailySubliminalIds', 'listenCounts', 'updatedAt'
+            'dailySubliminalIds', 'listenCounts',
+            'privacyPolicyAccepted', 'privacyPolicyAcceptedAt', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(profileId);
       }
@@ -890,6 +1116,29 @@ service cloud.firestore {
             'name', 'description', 'subliminalIds', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(playlistId);
+      }
+
+      match /savedTracks/{trackId} {
+        allow get: if isOwner(userId) && isValidId(trackId);
+        allow list: if isOwner(userId) && existing().ownerId == userId;
+        allow create: if isOwner(userId)
+          && isValidId(trackId)
+          && isValidSavedTrack(incoming(), userId, trackId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(trackId)
+          && isValidSavedTrack(incoming(), userId, trackId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().youtubeId == existing().youtubeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'creatorId', 'creatorName', 'creatorHandle',
+            'category', 'durationLabel', 'youtubeUrl', 'thumbnailUrl',
+            'tagline', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(trackId);
       }
 
       match /routineLogs/{dateKey} {

@@ -18,6 +18,12 @@ import {
 } from './server/oauthHelpers.ts';
 import { moderateUserText, type ModerationContext } from './server/moderation.ts';
 import { fetchYouTubeChannelUploads } from './server/youtubeFeed.ts';
+import {
+  fetchCreatorCatalog,
+  getCuratedCreators,
+  type SubliminalCategory,
+} from './server/subliminalCreators.ts';
+import { resolveYouTubeInput } from './server/youtubeResolve.ts';
 
 const PINTEREST_AUTHORIZE_URL = 'https://www.pinterest.com/oauth/';
 const PINTEREST_TOKEN_URL = 'https://api.pinterest.com/v5/oauth/token';
@@ -410,6 +416,81 @@ app.get('/api/youtube/uploads', async (req, res) => {
   } catch (err) {
     console.error('YouTube uploads sync error:', err);
     res.status(500).json({ items: [], error: 'Could not reach YouTube channel feed.' });
+  }
+});
+
+// 8b. Curated subliminal creators directory (strict allowlist — no open YouTube search)
+const VALID_CREATOR_CATEGORIES = new Set<string>(['all', 'face', 'body', 'mindset', 'boosters']);
+
+app.get('/api/youtube/creators', (req, res) => {
+  const rawQuery = typeof req.query['q'] === 'string' ? req.query['q'].slice(0, 80) : '';
+  const rawCat = typeof req.query['category'] === 'string' ? req.query['category'] : 'all';
+  const category = VALID_CREATOR_CATEGORIES.has(rawCat)
+    ? (rawCat as 'all' | SubliminalCategory)
+    : 'all';
+  const items = getCuratedCreators(rawQuery, category);
+  res.json({ items });
+});
+
+app.get('/api/youtube/creators/:creatorId/videos', async (req, res) => {
+  const creatorId = String(req.params['creatorId'] || '').trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,64}$/.test(creatorId)) {
+    res.status(400).json({ error: 'Invalid creator identifier.' });
+    return;
+  }
+  const refresh = req.query['refresh'] === '1' || req.query['force'] === '1';
+  try {
+    const result = await fetchCreatorCatalog(creatorId, refresh);
+    if (!result) {
+      res.status(404).json({ error: 'Creator not found in curated subliminal directory.' });
+      return;
+    }
+    res.json(result);
+  } catch (err) {
+    console.error('Creator catalog fetch error:', err);
+    res.status(502).json({ error: 'Could not load videos from YouTube right now.' });
+  }
+});
+
+// 8c. Resolve a single custom YouTube video or public playlist URL (strict allowlist + ID-only fetches)
+const ytResolveRateBuckets = new Map<string, number[]>();
+const YT_RESOLVE_WINDOW_MS = 60 * 1000;
+const YT_RESOLVE_MAX_PER_MIN = 25;
+
+app.get('/api/youtube/resolve', async (req, res) => {
+  const clientIp = req.ip || 'unknown';
+  const now = Date.now();
+  const timestamps = (ytResolveRateBuckets.get(clientIp) || []).filter(
+    (t) => now - t < YT_RESOLVE_WINDOW_MS,
+  );
+  if (timestamps.length >= YT_RESOLVE_MAX_PER_MIN) {
+    res.status(429).json({ error: 'Too many link lookups. Please wait a moment and try again.' });
+    return;
+  }
+  timestamps.push(now);
+  ytResolveRateBuckets.set(clientIp, timestamps);
+  if (ytResolveRateBuckets.size > 2000) {
+    for (const [k, list] of ytResolveRateBuckets.entries()) {
+      if (list.every((t) => now - t >= YT_RESOLVE_WINDOW_MS)) {
+        ytResolveRateBuckets.delete(k);
+      }
+    }
+  }
+
+  const rawUrl = typeof req.query['url'] === 'string' ? req.query['url'].trim() : '';
+  if (!rawUrl || rawUrl.length > 500) {
+    res.status(400).json({ error: 'Paste a valid YouTube video or playlist link.' });
+    return;
+  }
+
+  try {
+    const result = await resolveYouTubeInput(rawUrl);
+    res.json(result);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not load that YouTube link.';
+    const isClientError =
+      /valid YouTube|private|empty|not found|embedding disabled/i.test(message);
+    res.status(isClientError ? 400 : 502).json({ error: message });
   }
 });
 

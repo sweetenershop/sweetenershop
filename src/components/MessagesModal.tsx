@@ -5,13 +5,16 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   FIELD_LIMITS,
   getConversationId,
+  isCreatorProfile,
   isValidJournalPhotoUrl,
+  isVerifiedProfile,
   type Conversation,
   type DirectMessage,
   type ModeratedUser,
   type PublicProfile,
 } from '../types';
 import type { ReportTarget } from './ReportModal';
+import { VerifiedBadge } from './VerifiedBadge';
 
 interface MessagesModalProps {
   open: boolean;
@@ -284,8 +287,14 @@ export function MessagesModal({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-medium text-[#E8DCE0] truncate">
-                              {handle ? `@${handle}` : name}
+                            <p className="text-xs font-medium text-[#E8DCE0] inline-flex items-center gap-1 min-w-0">
+                              <span className="truncate">{handle ? `@${handle}` : name}</span>
+                              {isVerifiedProfile(prof) && (
+                                <VerifiedBadge
+                                  kind={isCreatorProfile(prof) ? 'creator' : 'verified'}
+                                  size="xs"
+                                />
+                              )}
                             </p>
                             {item.updatedAt && (
                               <span className="text-[10px] text-[#B4A4C9] shrink-0">
@@ -353,10 +362,18 @@ export function MessagesModal({
                           </div>
                         )}
                         <div className="min-w-0">
-                          <p className="text-xs font-medium text-[#E8DCE0] group-hover:text-[#D6A586] group-hover:underline underline-offset-4 truncate">
-                            {activePeerProfile?.handle
-                              ? `@${activePeerProfile.handle}`
-                              : activePeerProfile?.displayName || 'sweetener listener'}
+                          <p className="text-xs font-medium text-[#E8DCE0] group-hover:text-[#D6A586] group-hover:underline underline-offset-4 inline-flex items-center gap-1 max-w-full">
+                            <span className="truncate">
+                              {activePeerProfile?.handle
+                                ? `@${activePeerProfile.handle}`
+                                : activePeerProfile?.displayName || 'sweetener listener'}
+                            </span>
+                            {isVerifiedProfile(activePeerProfile) && (
+                              <VerifiedBadge
+                                kind={isCreatorProfile(activePeerProfile) ? 'creator' : 'verified'}
+                                size="xs"
+                              />
+                            )}
                           </p>
                           <p className="text-[11px] text-[#B4A4C9] truncate">
                             {activePeerProfile?.displayName || 'view profile'}

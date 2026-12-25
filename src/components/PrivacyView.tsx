@@ -5,7 +5,9 @@ interface PrivacyViewProps {
   onSelectView: (view: AppView) => void;
 }
 
-const SECTIONS: { title: string; paragraphs: string[] }[] = [
+export const PRIVACY_UPDATED_LABEL = 'legal & trust · updated december 23, 2026';
+
+export const PRIVACY_SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: '1. information you share with us',
     paragraphs: [
@@ -67,7 +69,7 @@ export function PrivacyView({ onSelectView }: PrivacyViewProps) {
         </button>
 
         <div className="space-y-2">
-          <p className="text-xs text-[#71717A]">legal & trust · updated december 23, 2026</p>
+          <p className="text-xs text-[#71717A]">{PRIVACY_UPDATED_LABEL}</p>
           <h1 className="font-serif text-[clamp(2.25rem,3.6vw,3.1rem)] text-[#1C1C1E] leading-tight">
             privacy policy
           </h1>
@@ -80,7 +82,7 @@ export function PrivacyView({ onSelectView }: PrivacyViewProps) {
       </div>
 
       <div className="bg-white border border-[#E8E8EA] divide-y divide-[#F2F2F3]">
-        {SECTIONS.map((section) => (
+        {PRIVACY_SECTIONS.map((section) => (
           <section key={section.title} className="p-6 md:p-8 space-y-3">
             <h2 className="font-serif text-xl text-[#1C1C1E]">{section.title}</h2>
             <div className="space-y-2.5">

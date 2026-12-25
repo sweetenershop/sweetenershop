@@ -25,18 +25,23 @@ import { db } from '../lib/firebase';
 import {
   computeListenLeaderboard,
   computeStreak,
+  CREATOR_HANDLE,
   FIELD_LIMITS,
   formatHandle,
   formatJoinedMonthYear,
+  formatMonthKeyLabel,
   getPostHashtags,
   getTotalListens,
+  isCreatorProfile,
   isValidJournalPhotoUrl,
+  isVerifiedProfile,
   LISTEN_RANK_META,
   type AppView,
   type CommunityResult,
   type Conversation,
   type FeedCategory,
   type ModeratedUser,
+  type MonthlyWinner,
   type Playlist,
   type PublicProfile,
   type RoutineLog,
@@ -49,10 +54,12 @@ import { FeedPostModal } from './FeedPostModal';
 import { HashtagStory } from './HashtagText';
 import { MessagesModal } from './MessagesModal';
 import { RankedAvatar } from './RankedAvatar';
+import { VerifiedBadge } from './VerifiedBadge';
 import type { ReportTarget } from './ReportModal';
 
 interface ProfileViewProps {
   isSignedIn: boolean;
+  isAdmin?: boolean;
   currentUid: string | null;
   currentProfile: PublicProfile | null;
   moderationStatus?: ModeratedUser | null;
@@ -67,6 +74,7 @@ interface ProfileViewProps {
   playlists: Playlist[];
   routineLogs: RoutineLog[];
   listenCounts: Record<string, number>;
+  unredeemedPrize?: MonthlyWinner | null;
   likedResultIds: Set<string>;
   followingIds: Set<string>;
   conversations: Conversation[];
@@ -114,6 +122,7 @@ interface ProfileViewProps {
   onReactivateAccount: () => Promise<void>;
   onToggleLikeResult: (result: CommunityResult) => Promise<void>;
   onDeleteResult: (resultId: string) => Promise<void>;
+  onDeleteVision?: (itemId: string) => Promise<void>;
   onOpenHashtag: (tag: string) => void;
   onOpenTopic: (topicQuery: string) => void;
 }
@@ -122,6 +131,7 @@ type ProfileTab = 'posts' | 'vision' | 'playlists';
 
 export function ProfileView({
   isSignedIn,
+  isAdmin = false,
   currentUid,
   currentProfile,
   moderationStatus = null,
@@ -136,6 +146,7 @@ export function ProfileView({
   playlists,
   routineLogs,
   listenCounts,
+  unredeemedPrize = null,
   likedResultIds,
   followingIds,
   conversations,
@@ -154,6 +165,7 @@ export function ProfileView({
   onReactivateAccount,
   onToggleLikeResult,
   onDeleteResult,
+  onDeleteVision,
   onOpenHashtag,
   onOpenTopic,
 }: ProfileViewProps) {
@@ -407,6 +419,10 @@ export function ProfileView({
       setEditError('username must be 2–30 lowercase letters, numbers, dots, or underscores.');
       return;
     }
+    if (cleanHandle === CREATOR_HANDLE && !isAdmin) {
+      setEditError(`@${CREATOR_HANDLE} is reserved for the creator account.`);
+      return;
+    }
     const cleanName = nameInput.trim();
     if (!cleanName) {
       setEditError('display name cannot be empty.');
@@ -515,6 +531,27 @@ export function ProfileView({
           </div>
         )}
 
+        {isOwnProfile && unredeemedPrize && (
+          <div className="bg-[#1D1C1A] border border-[#F3CF7A]/70 rounded-sm px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-[#F3CF7A]">
+                1st place monthly listener winner ({formatMonthKeyLabel(unredeemedPrize.monthKey)})
+              </p>
+              <p className="text-xs text-[#E8DCE0]/90">
+                you earned a free express custom subliminal ($10 value). redeem it anytime in the
+                shop.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('shop')}
+              className="px-4 py-2 text-xs font-medium bg-[#F3CF7A] text-[#161210] hover:bg-[#FFF1B8] rounded-xs whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              claim free express
+            </button>
+          </div>
+        )}
+
         {/* Instagram-style 2-column profile header in soft-edge film tones */}
         <header className="flex flex-col sm:flex-row items-start sm:items-center gap-7 sm:gap-12 pb-8 border-b border-[#6F4B3B]/45">
           <div className="shrink-0">
@@ -529,9 +566,28 @@ export function ProfileView({
 
           <div className="flex-1 min-w-0 space-y-4 w-full">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-xl font-medium text-[#E8DCE0] tracking-[-0.01em] truncate">
-                @{resolvedHandle}
-              </h1>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-xl font-medium text-[#E8DCE0] tracking-[-0.01em] truncate">
+                  @{resolvedHandle}
+                </h1>
+                {isVerifiedProfile({
+                  isCreator: viewedProfile?.isCreator,
+                  handle: resolvedHandle,
+                  followersCount: resolvedFollowersCount,
+                }) && (
+                  <VerifiedBadge
+                    kind={
+                      isCreatorProfile({
+                        isCreator: viewedProfile?.isCreator,
+                        handle: resolvedHandle,
+                      })
+                        ? 'creator'
+                        : 'verified'
+                    }
+                    size="md"
+                  />
+                )}
+              </div>
               {isOwnProfile ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -654,9 +710,17 @@ export function ProfileView({
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center gap-2.5">
                 <p className="font-serif text-lg text-[#D6A586]">{resolvedDisplayName}</p>
+                {isCreatorProfile({
+                  isCreator: viewedProfile?.isCreator,
+                  handle: resolvedHandle,
+                }) && (
+                  <span className="text-[11px] font-medium tracking-[0.02em] text-[var(--pl-verified-bg)]">
+                    creator profile
+                  </span>
+                )}
                 {viewedRank && (
                   <span
-                    className={`text-[11px] font-medium tracking-[0.02em] ${LISTEN_RANK_META[viewedRank].textClass}`}
+                    className={`text-[11px] leading-[16.5px] w-[134.833px] h-[11.5px] font-medium tracking-[0.02em] ${LISTEN_RANK_META[viewedRank].textClass}`}
                   >
                     {LISTEN_RANK_META[viewedRank].placeLabel}
                   </span>
@@ -880,7 +944,7 @@ export function ProfileView({
               {visionItems.map((item) => (
                 <div
                   key={item.id}
-                  className="relative aspect-square bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-xs overflow-hidden"
+                  className="relative aspect-square bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-xs overflow-hidden group"
                 >
                   {item.imageUrl ? (
                     <div className="film-photo-frame w-full h-full">
@@ -897,6 +961,17 @@ export function ProfileView({
                         “{item.intention}”
                       </p>
                     </div>
+                  )}
+                  {onDeleteVision && (
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteVision(item.id)}
+                      aria-label={`delete ${item.caption}`}
+                      title="remove from vision board"
+                      className="absolute top-2 right-2 p-1.5 bg-[#161210]/85 border border-[#6F4B3B]/70 text-[#E8DCE0] hover:text-[#D6A586] hover:border-[#D6A586] rounded-xs transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   )}
                 </div>
               ))}
@@ -993,8 +1068,25 @@ export function ProfileView({
                       </div>
                     )}
                     <div className="min-w-0">
-                      <p className="text-xs font-medium text-[#E8DCE0] truncate">
-                        @{resolvedHandle}
+                      <p className="text-xs font-medium text-[#E8DCE0] inline-flex items-center gap-1.5 max-w-full">
+                        <span className="truncate">@{resolvedHandle}</span>
+                        {isVerifiedProfile({
+                          isCreator: viewedProfile?.isCreator,
+                          handle: resolvedHandle,
+                          followersCount: resolvedFollowersCount,
+                        }) && (
+                          <VerifiedBadge
+                            kind={
+                              isCreatorProfile({
+                                isCreator: viewedProfile?.isCreator,
+                                handle: resolvedHandle,
+                              })
+                                ? 'creator'
+                                : 'verified'
+                            }
+                            size="xs"
+                          />
+                        )}
                       </p>
                       <p className="text-[11px] text-[#C7B6D4]">
                         {[activeSelectedPost.category, activeSelectedPost.timeframe]
@@ -1319,6 +1411,12 @@ export function ProfileView({
                           <p className="text-xs font-medium text-[#E8DCE0] truncate">
                             {handle ? `@${handle}` : name}
                           </p>
+                          {isVerifiedProfile(prof) && (
+                            <VerifiedBadge
+                              kind={isCreatorProfile(prof) ? 'creator' : 'verified'}
+                              size="xs"
+                            />
+                          )}
                           {listenLeaderboard.rankByUid[uidItem] && (
                             <span
                               className={`text-[10px] font-medium shrink-0 ${LISTEN_RANK_META[listenLeaderboard.rankByUid[uidItem]].textClass}`}

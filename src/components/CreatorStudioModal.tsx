@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Eye, EyeOff, Plus, RefreshCw, ShieldAlert, Trash2, Upload, UserCheck, UserX, X } from 'lucide-react';
+import { ExternalLink, Eye, EyeOff, Plus, RefreshCw, ShieldAlert, Trash2, Upload, UserCheck, UserX, X } from 'lucide-react';
 import {
+  computeListenLeaderboard,
   extractYouTubeId,
   FIELD_LIMITS,
+  formatMonthKeyLabel,
+  getCurrentMonthKey,
   getOrderRefCode,
   isFreePackageTier,
+  isValidOptionalYouTubeUrl,
   isValidPayPalUrl,
   isValidSafeUrl,
   MODERATION_REASON_LABELS,
@@ -12,10 +16,13 @@ import {
   slugify,
   SUBLIMINAL_CATEGORIES,
   type CommunityResult,
+  type CreatorRequest,
+  type CreatorRequestStatus,
   type CustomRequest,
   type ModeratedUser,
   type ModeratedUserStatus,
   type ModerationReport,
+  type MonthlyWinner,
   type PublicProfile,
   type RequestStatus,
   type ShopPayPalSettings,
@@ -34,6 +41,9 @@ interface CreatorStudioModalProps {
   moderationReports: ModerationReport[];
   moderatedUsers: ModeratedUser[];
   profilesByUid: Record<string, PublicProfile>;
+  monthlyWinners?: MonthlyWinner[];
+  onAwardMonthlyWinner?: (payload: { monthKey: string; winnerUid: string }) => Promise<void>;
+  onDeleteMonthlyWinner?: (monthKey: string) => Promise<void>;
   paypalSettings: ShopPayPalSettings;
   onSavePayPalSettings: (next: ShopPayPalSettings) => Promise<void>;
   onPublishStarterCatalog: () => Promise<void>;
@@ -67,10 +77,16 @@ interface CreatorStudioModalProps {
     reason: string,
   ) => Promise<void>;
   onReinstateUser: (userId: string) => Promise<void>;
+  creatorRequests?: CreatorRequest[];
+  onUpdateCreatorRequestStatus?: (
+    requestId: string,
+    status: CreatorRequestStatus,
+  ) => Promise<void>;
+  onDeleteCreatorRequest?: (requestId: string) => Promise<void>;
   cloudSubliminalIds: Set<string>;
 }
 
-type StudioTab = 'library' | 'requests' | 'results' | 'moderation';
+type StudioTab = 'library' | 'requests' | 'creators' | 'results' | 'moderation';
 
 const REQUEST_STATUSES: RequestStatus[] = [
   'pending',
@@ -98,6 +114,9 @@ export function CreatorStudioModal({
   moderationReports,
   moderatedUsers,
   profilesByUid,
+  monthlyWinners = [],
+  onAwardMonthlyWinner,
+  onDeleteMonthlyWinner,
   paypalSettings,
   onSavePayPalSettings,
   onPublishStarterCatalog,
@@ -113,6 +132,9 @@ export function CreatorStudioModal({
   onResolveModerationReport,
   onRestrictUserManual,
   onReinstateUser,
+  creatorRequests = [],
+  onUpdateCreatorRequestStatus,
+  onDeleteCreatorRequest,
   cloudSubliminalIds,
 }: CreatorStudioModalProps) {
   const [tab, setTab] = useState<StudioTab>('library');
@@ -121,6 +143,9 @@ export function CreatorStudioModal({
   const [manualStatus, setManualStatus] = useState<ModeratedUserStatus>('suspended');
   const [manualReason, setManualReason] = useState('');
   const [submittingManual, setSubmittingManual] = useState(false);
+  const [prizeMonthKey, setPrizeMonthKey] = useState(() => getCurrentMonthKey());
+  const [prizeWinnerUid, setPrizeWinnerUid] = useState('');
+  const [awardingPrize, setAwardingPrize] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<SubliminalCategory>('face');
@@ -334,24 +359,26 @@ export function CreatorStudioModal({
         <div className="px-6 py-4 bg-white border-b border-[#E8E8EA] flex items-center justify-between gap-4">
           <div className="flex items-center gap-6">
             <h2 className="font-serif text-2xl text-[#1C1C1E]">creator studio</h2>
-            <div className="flex items-center gap-1 p-1 bg-[#F2F2F3]">
-              {(['library', 'requests', 'results', 'moderation'] as StudioTab[]).map((t) => {
-                const openCount =
+            <div className="flex items-center gap-1 p-1 bg-[#F2F2F3] overflow-x-auto max-w-full">
+              {(['library', 'requests', 'creators', 'results', 'moderation'] as StudioTab[]).map((t) => {
+                const badgeCount =
                   t === 'moderation'
                     ? moderationReports.filter((r) => r.status === 'open').length
-                    : 0;
+                    : t === 'creators'
+                      ? creatorRequests.filter((r) => r.status === 'requested').length
+                      : 0;
                 return (
                   <button
                     key={t}
                     type="button"
                     onClick={() => setTab(t)}
-                    className={`px-3 py-1 text-xs transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-3 py-1 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       tab === t
                         ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
                         : 'text-[#71717A] hover:text-[#1C1C1E]'
                     }`}
                   >
-                    {openCount > 0 ? `${t} (${openCount})` : t}
+                    {badgeCount > 0 ? `${t} (${badgeCount})` : t}
                   </button>
                 );
               })}
@@ -374,13 +401,13 @@ export function CreatorStudioModal({
                 <div className="space-y-1">
                   <p className="text-xs text-[#1C1C1E]">
                     {hasCloudSubliminals
-                      ? 'new @sweetenershop youtube uploads automatically appear in the library.'
-                      : 'your verified @sweetenershop tracks are ready to publish to cloud storage.'}
+                      ? 'new @sweetenershops youtube uploads automatically appear in the library.'
+                      : 'your verified @sweetenershops tracks are ready to publish to cloud storage.'}
                   </p>
                   <p className="text-[11px] text-[#71717A] tabular-nums">
                     {youtubeUploadsCount > 0
                       ? `${youtubeUploadsCount} recent youtube uploads detected${unsyncedYouTubeCount > 0 ? ` · ${unsyncedYouTubeCount} ready to save to cloud` : ' · all synced'}`
-                      : 'checking @sweetenershop channel uploads automatically.'}
+                      : 'checking @sweetenershops channel uploads automatically.'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -604,6 +631,142 @@ export function CreatorStudioModal({
 
           {tab === 'requests' && (
             <div className="space-y-5">
+              {onAwardMonthlyWinner && (() => {
+                const { topThree } = computeListenLeaderboard(profilesByUid);
+                const defaultWinnerUid = prizeWinnerUid || topThree[0]?.uid || '';
+                const existingForMonth = monthlyWinners.find((w) => w.monthKey === prizeMonthKey);
+                return (
+                  <div className="bg-white border border-[#1C1C1E] p-5 space-y-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-medium text-[#1C1C1E]">
+                          monthly top listener prize (free express subliminal)
+                        </p>
+                        <p className="text-[11px] text-[#71717A]">
+                          award the #1 listener at the end of each month one free express track
+                          ($10 value).
+                        </p>
+                      </div>
+                      {topThree[0] && (
+                        <span className="text-[11px] text-[#52525B] tabular-nums">
+                          current #1:{' '}
+                          <strong className="text-[#1C1C1E]">
+                            @{topThree[0].profile.handle || topThree[0].profile.displayName}
+                          </strong>{' '}
+                          ({topThree[0].totalListens} listens)
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="month"
+                        value={prizeMonthKey}
+                        onChange={(event) => setPrizeMonthKey(event.target.value)}
+                        className="px-3 py-2 text-xs border border-[#D4D4D8] bg-white outline-none"
+                      />
+                      <select
+                        value={defaultWinnerUid}
+                        onChange={(event) => setPrizeWinnerUid(event.target.value)}
+                        className="flex-1 px-3 py-2 text-xs border border-[#D4D4D8] bg-white outline-none"
+                      >
+                        {topThree.length === 0 &&
+                          Object.entries(profilesByUid).length === 0 && (
+                            <option value="">no listeners yet</option>
+                          )}
+                        {topThree.map((entry) => (
+                          <option key={entry.uid} value={entry.uid}>
+                            #{entry.rank} — @{entry.profile.handle || entry.profile.displayName} (
+                            {entry.totalListens} listens)
+                          </option>
+                        ))}
+                        {Object.entries(profilesByUid)
+                          .filter(
+                            ([id, p]) =>
+                              !p.deactivated && !topThree.some((entry) => entry.uid === id),
+                          )
+                          .map(([id, p]) => (
+                            <option key={id} value={id}>
+                              @{p.handle || p.displayName} ({p.totalListens ?? 0} listens)
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={
+                          awardingPrize ||
+                          !defaultWinnerUid ||
+                          !/^\d{4}-(0[1-9]|1[0-2])$/.test(prizeMonthKey) ||
+                          Boolean(existingForMonth?.redeemed)
+                        }
+                        onClick={async () => {
+                          setAwardingPrize(true);
+                          try {
+                            await onAwardMonthlyWinner({
+                              monthKey: prizeMonthKey,
+                              winnerUid: defaultWinnerUid,
+                            });
+                          } finally {
+                            setAwardingPrize(false);
+                          }
+                        }}
+                        className="px-4 py-2 text-xs bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+                      >
+                        {awardingPrize
+                          ? 'awarding...'
+                          : existingForMonth?.redeemed
+                            ? 'already redeemed'
+                            : existingForMonth
+                              ? 'update winner'
+                              : 'award free express'}
+                      </button>
+                    </div>
+
+                    {monthlyWinners.length > 0 && (
+                      <div className="border-t border-[#F2F2F3] pt-3 divide-y divide-[#F2F2F3]">
+                        {monthlyWinners.map((w) => (
+                          <div
+                            key={w.monthKey}
+                            className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center gap-2 min-w-0">
+                              <span className="font-medium text-[#1C1C1E]">
+                                {formatMonthKeyLabel(w.monthKey)}
+                              </span>
+                              <span aria-hidden="true" className="text-[#A1A1AA]">
+                                ·
+                              </span>
+                              <span className="text-[#52525B] truncate">
+                                @{w.winnerHandle || w.winnerDisplayName} ({w.totalListens} listens)
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-3 shrink-0">
+                              <span
+                                className={
+                                  w.redeemed ? 'text-[#1C1C1E] font-medium' : 'text-[#71717A]'
+                                }
+                              >
+                                {w.redeemed ? 'prize claimed' : 'unclaimed'}
+                              </span>
+                              {!w.redeemed && onDeleteMonthlyWinner && (
+                                <button
+                                  type="button"
+                                  onClick={() => void onDeleteMonthlyWinner(w.monthKey)}
+                                  className="text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+                                  aria-label={`remove ${w.monthKey} winner`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <form
                 onSubmit={handleSavePayPal}
                 className="bg-white border border-[#1C1C1E] p-5 space-y-3"
@@ -688,16 +851,19 @@ export function CreatorStudioModal({
                     paymentVerified: req.paymentVerified === true,
                   };
                   const isFree = isFreePackageTier(req.packageTier);
+                  const isPrize = req.isPrizeRedemption === true;
                   const isPaid = draft.paymentVerified;
                   const refCode = getOrderRefCode(req.id);
                   const note = req.paymentReference || '';
-                  const paymentLabel = isFree
-                    ? 'free'
-                    : isPaid
-                      ? 'paid · confirmed'
-                      : note
-                        ? 'note submitted'
-                        : 'awaiting payment';
+                  const paymentLabel = isPrize
+                    ? `monthly prize${req.rewardMonthKey ? ` (${formatMonthKeyLabel(req.rewardMonthKey)})` : ''} · free`
+                    : isFree
+                      ? 'free'
+                      : isPaid
+                        ? 'paid · confirmed'
+                        : note
+                          ? 'note submitted'
+                          : 'awaiting payment';
                   return (
                     <div
                       key={req.id}
@@ -709,11 +875,13 @@ export function CreatorStudioModal({
                             {req.displayName} · {req.packageTier}
                             {isFree
                               ? ' · youtube upload · free'
-                              : ` · ${req.audioLayer} · ${req.perspective} · $${req.priceUsd} · ${refCode}`}
+                              : isPrize
+                                ? ` · ${req.audioLayer} · ${req.perspective} · $0 (prize)`
+                                : ` · ${req.audioLayer} · ${req.perspective} · $${req.priceUsd} · ${refCode}`}
                             {' · '}
                             <span
                               className={
-                                isPaid ? 'text-[#1C1C1E] font-medium' : 'text-[#71717A]'
+                                isPaid || isPrize ? 'text-[#1C1C1E] font-medium' : 'text-[#71717A]'
                               }
                             >
                               {paymentLabel}
@@ -722,7 +890,7 @@ export function CreatorStudioModal({
                           <h3 className="font-serif text-xl text-[#1C1C1E] mt-0.5">{req.topic}</h3>
                         </div>
                         <div className="flex items-center gap-2">
-                          {!isFree && (
+                          {!isFree && !isPrize && (
                             <button
                               type="button"
                               onClick={() =>
@@ -758,7 +926,7 @@ export function CreatorStudioModal({
                           </select>
                         </div>
                       </div>
-                      {!isFree && (
+                      {!isFree && !isPrize && (
                         <p className="text-xs bg-[#F2F2F3] border border-[#E8E8EA] px-3 py-2 text-[#52525B]">
                           <span className="text-[#71717A]">paypal match note: </span>
                           {note ? (
@@ -1115,6 +1283,113 @@ export function CreatorStudioModal({
                   </div>
                 )}
               </section>
+            </div>
+          )}
+
+          {tab === 'creators' && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <h3 className="font-serif text-2xl text-[#1C1C1E]">
+                  requested subliminal creators
+                </h3>
+                <p className="text-xs text-[#52525B]">
+                  sorted by community upvotes so you can see which youtube subliminal creators have
+                  the most demand.
+                </p>
+              </div>
+
+              {creatorRequests.length === 0 ? (
+                <div className="bg-white border border-[#E8E8EA] p-10 text-center space-y-1">
+                  <p className="font-serif italic text-2xl text-[#1C1C1E]">no creator requests yet</p>
+                  <p className="text-xs text-[#71717A]">
+                    when members click “request a creator” in the library, they’ll appear here with
+                    vote counts.
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-white border border-[#E8E8EA] divide-y divide-[#F2F2F3]">
+                  {[...creatorRequests]
+                    .sort((a, b) => {
+                      const voteDiff = (b.votesCount || 0) - (a.votesCount || 0);
+                      if (voteDiff !== 0) return voteDiff;
+                      return (b.createdAt?.toMillis() || 0) - (a.createdAt?.toMillis() || 0);
+                    })
+                    .map((req) => {
+                      const requester = profilesByUid[req.ownerId];
+                      return (
+                        <div
+                          key={req.id}
+                          className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <span className="font-serif text-xl text-[#1C1C1E]">
+                                {req.creatorName}
+                              </span>
+                              {req.youtubeHandle && (
+                                <span className="text-xs text-[#71717A]">{req.youtubeHandle}</span>
+                              )}
+                              <span className="text-xs font-medium text-[#1C1C1E] tabular-nums">
+                                · {req.votesCount || 0}{' '}
+                                {(req.votesCount || 0) === 1 ? 'vote' : 'votes'}
+                              </span>
+                            </div>
+                            {req.note && (
+                              <p className="text-xs text-[#52525B] leading-relaxed">{req.note}</p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#71717A]">
+                              <span>
+                                requested by{' '}
+                                {requester ? `@${requester.handle}` : 'listener'}
+                              </span>
+                              {req.youtubeUrl && isValidOptionalYouTubeUrl(req.youtubeUrl) && (
+                                <a
+                                  href={req.youtubeUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 hover:text-[#1C1C1E]"
+                                >
+                                  <span>youtube channel</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </a>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {onUpdateCreatorRequestStatus && (
+                              <select
+                                value={req.status}
+                                onChange={(event) =>
+                                  void onUpdateCreatorRequestStatus(
+                                    req.id,
+                                    event.target.value as CreatorRequestStatus,
+                                  )
+                                }
+                                aria-label={`status for ${req.creatorName}`}
+                                className="px-2.5 py-1.5 text-xs bg-white border border-[#D4D4D8] text-[#1C1C1E] outline-none cursor-pointer"
+                              >
+                                <option value="requested">requested</option>
+                                <option value="added">added</option>
+                                <option value="declined">declined</option>
+                              </select>
+                            )}
+                            {onDeleteCreatorRequest && (
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteCreatorRequest(req.id)}
+                                aria-label={`delete request for ${req.creatorName}`}
+                                className="p-1.5 text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
           )}
         </div>

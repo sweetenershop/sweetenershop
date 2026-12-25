@@ -25,7 +25,9 @@ export type JournalCategory = 'scripting' | 'gratitude' | 'affirmations' | 'refl
 export type VisionCategory = 'face' | 'body' | 'mindset' | 'lifestyle';
 
 export const ADMIN_EMAIL = 'ariana.zamora1999@gmail.com';
-export const YOUTUBE_CHANNEL_URL = 'https://www.youtube.com/@sweetenershop';
+export const CREATOR_HANDLE = 'sweetenershop';
+export const VERIFIED_FOLLOWERS_THRESHOLD = 1000;
+export const YOUTUBE_CHANNEL_URL = 'https://www.youtube.com/@sweetenershops';
 export const INSTAGRAM_PROFILE_URL = 'https://www.instagram.com/sweetenershops/';
 
 export const FIELD_LIMITS = {
@@ -78,6 +80,10 @@ export const FIELD_LIMITS = {
   moderationReason: 300,
   moderationNote: 400,
   moderationSnapshot: 1200,
+  creatorRequestName: 80,
+  creatorRequestHandle: 60,
+  creatorRequestUrl: 300,
+  creatorRequestNote: 240,
 } as const;
 
 export const SUBLIMINAL_CATEGORIES: SubliminalCategory[] = [
@@ -216,6 +222,83 @@ export interface Subliminal {
   updatedAt?: Timestamp | null;
 }
 
+export interface CuratedSubliminalCreator {
+  id: string;
+  name: string;
+  handle: string;
+  channelId: string;
+  youtubeUrl: string;
+  focus: string;
+  description: string;
+  categories: SubliminalCategory[];
+}
+
+export interface CreatorYouTubeVideo {
+  id: string;
+  youtubeId: string;
+  title: string;
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  category: SubliminalCategory;
+  durationLabel: string;
+  youtubeUrl: string;
+  thumbnailUrl: string;
+  tagline: string;
+  publishedAt: string;
+}
+
+export interface SavedTrack {
+  id: string;
+  ownerId: string;
+  youtubeId: string;
+  title: string;
+  creatorId: string;
+  creatorName: string;
+  creatorHandle: string;
+  category: SubliminalCategory;
+  durationLabel: string;
+  youtubeUrl: string;
+  thumbnailUrl: string;
+  tagline: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type CreatorRequestStatus = 'requested' | 'added' | 'declined';
+
+export interface CreatorRequest {
+  id: string;
+  ownerId: string;
+  creatorName: string;
+  youtubeHandle: string;
+  youtubeUrl: string;
+  note: string;
+  status: CreatorRequestStatus;
+  votesCount: number;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export function isValidOptionalYouTubeUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return true;
+  if (trimmed.length > FIELD_LIMITS.creatorRequestUrl) return false;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === 'https:' &&
+      (host === 'youtube.com' ||
+        host === 'www.youtube.com' ||
+        host === 'm.youtube.com' ||
+        host === 'youtu.be')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export interface CustomRequest {
   id: string;
   ownerId: string;
@@ -231,8 +314,56 @@ export interface CustomRequest {
   deliveryUrl: string;
   paymentReference?: string;
   paymentVerified?: boolean;
+  rewardMonthKey?: string;
+  isPrizeRedemption?: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export interface MonthlyWinner {
+  id: string;
+  monthKey: string;
+  winnerUid: string;
+  winnerDisplayName: string;
+  winnerHandle: string;
+  totalListens: number;
+  prizeTier: 'express';
+  redeemed: boolean;
+  redeemedRequestId: string;
+  awardedBy: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export function getCurrentMonthKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function formatMonthKeyLabel(monthKey: string): string {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(monthKey);
+  if (!match) return monthKey;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const d = new Date(year, monthIndex, 1);
+  return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toLowerCase();
+}
+
+export function getNextMonthlyPrizeCountdown(now: Date = new Date()): {
+  daysLeft: number;
+  nextDateLabel: string;
+} {
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const nextFirst = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const daysLeft = Math.max(
+    1,
+    Math.round((nextFirst.getTime() - startOfToday.getTime()) / 86_400_000),
+  );
+  const nextDateLabel = nextFirst
+    .toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+    .toLowerCase();
+  return { daysLeft, nextDateLabel };
 }
 
 export interface ShopPayPalSettings {
@@ -370,9 +501,28 @@ export interface PublicProfile {
   websiteUrl: string;
   followersCount?: number;
   totalListens?: number;
+  isCreator?: boolean;
   deactivated?: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export function isCreatorProfile(
+  profile?: Pick<PublicProfile, 'isCreator' | 'handle'> | null,
+): boolean {
+  if (!profile) return false;
+  return profile.isCreator === true || profile.handle?.toLowerCase() === CREATOR_HANDLE;
+}
+
+export function isVerifiedProfile(
+  profile?: Pick<PublicProfile, 'isCreator' | 'handle' | 'followersCount'> | null,
+): boolean {
+  if (!profile) return false;
+  if (isCreatorProfile(profile)) return true;
+  return (
+    typeof profile.followersCount === 'number' &&
+    profile.followersCount > VERIFIED_FOLLOWERS_THRESHOLD
+  );
 }
 
 export type ListenRank = 1 | 2 | 3;
@@ -457,6 +607,43 @@ export function computeListenLeaderboard(profilesByUid: Record<string, PublicPro
   }
 
   return { topThree, rankByUid };
+}
+
+export interface FullLeaderboardEntry {
+  uid: string;
+  position: number;
+  medalRank?: ListenRank;
+  totalListens: number;
+  profile: PublicProfile;
+}
+
+export function computeFullListenLeaderboard(
+  profilesByUid: Record<string, PublicProfile>,
+): FullLeaderboardEntry[] {
+  const sorted = Object.entries(profilesByUid)
+    .filter(([, profile]) => Boolean(profile) && !profile.deactivated)
+    .map(([uid, profile]) => ({
+      uid,
+      profile,
+      totalListens: Math.max(0, Math.floor(typeof profile.totalListens === 'number' ? profile.totalListens : 0)),
+      createdMs:
+        profile.createdAt && typeof profile.createdAt.toMillis === 'function'
+          ? profile.createdAt.toMillis()
+          : Number.MAX_SAFE_INTEGER,
+    }))
+    .sort((a, b) => {
+      if (b.totalListens !== a.totalListens) return b.totalListens - a.totalListens;
+      if (a.createdMs !== b.createdMs) return a.createdMs - b.createdMs;
+      return a.uid.localeCompare(b.uid);
+    });
+
+  return sorted.map((item, idx) => ({
+    uid: item.uid,
+    position: idx + 1,
+    medalRank: idx < 3 && item.totalListens > 0 ? ((idx + 1) as ListenRank) : undefined,
+    totalListens: item.totalListens,
+    profile: item.profile,
+  }));
 }
 
 export interface FollowEdge {
@@ -632,6 +819,8 @@ export interface PrivateProfile {
   reminderNote: string;
   dailySubliminalIds?: string[];
   listenCounts?: Record<string, number>;
+  privacyPolicyAccepted?: boolean;
+  privacyPolicyAcceptedAt?: Timestamp | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
