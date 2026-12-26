@@ -772,7 +772,7 @@ service cloud.firestore {
         && (
           (isOwner(profileUid)
             && incoming().updatedAt == request.time
-            && (incoming().handle != 'sweetenershop' || isAdmin())
+            && (incoming().handle != 'sweetenershop' || existing().handle == 'sweetenershop' || isAdmin())
             && (
               (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
                 'handle', 'displayName', 'bio', 'avatarUrl', 'websiteUrl', 'totalListens', 'listeningDaysCount', 'isCreator', 'deactivated', 'updatedAt'

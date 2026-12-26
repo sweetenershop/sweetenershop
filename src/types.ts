@@ -25,6 +25,7 @@ export type JournalCategory = 'scripting' | 'gratitude' | 'affirmations' | 'refl
 export type VisionCategory = 'face' | 'body' | 'mindset' | 'lifestyle';
 
 export const ADMIN_EMAIL = 'ariana.zamora1999@gmail.com';
+export const CONTACT_EMAIL = 'sweetenershopofficial@gmail.com';
 export const CREATOR_HANDLE = 'sweetenershop';
 export const VERIFIED_FOLLOWERS_THRESHOLD = 1000;
 export const YOUTUBE_CHANNEL_URL = 'https://www.youtube.com/@sweetenershops';

@@ -480,7 +480,11 @@ export function ProfileView({
       setEditError('username must be 2–30 lowercase letters, numbers, dots, or underscores.');
       return;
     }
-    if (cleanHandle === CREATOR_HANDLE && !isAdmin) {
+    if (
+      cleanHandle === CREATOR_HANDLE &&
+      !isAdmin &&
+      currentProfile?.handle?.toLowerCase() !== CREATOR_HANDLE
+    ) {
       setEditError(`@${CREATOR_HANDLE} is reserved for the creator account.`);
       return;
     }

@@ -1,5 +1,5 @@
 import { ArrowLeft } from 'lucide-react';
-import { ADMIN_EMAIL, type AppView } from '../types';
+import { CONTACT_EMAIL, type AppView } from '../types';
 
 interface PrivacyViewProps {
   onSelectView: (view: AppView) => void;
@@ -50,7 +50,7 @@ export const PRIVACY_SECTIONS: { title: string; paragraphs: string[] }[] = [
   {
     title: '7. contact & privacy questions',
     paragraphs: [
-      `if you would like your account data removed or have any questions about how sweetener handles your information, please reach out to ${ADMIN_EMAIL}.`,
+      `if you would like your account data removed or have any questions about how sweetener handles your information, please reach out to ${CONTACT_EMAIL}.`,
     ],
   },
 ];

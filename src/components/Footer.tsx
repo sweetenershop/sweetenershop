@@ -1,6 +1,6 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Mail } from 'lucide-react';
 import { MEDICAL_DISCLAIMER } from '../lib/seedData';
-import { INSTAGRAM_PROFILE_URL, YOUTUBE_CHANNEL_URL, type AppView } from '../types';
+import { CONTACT_EMAIL, INSTAGRAM_PROFILE_URL, YOUTUBE_CHANNEL_URL, type AppView } from '../types';
 
 interface FooterProps {
   onSelectView: (view: AppView) => void;
@@ -44,6 +44,13 @@ export function Footer({ onSelectView, dark = false }: FooterProps) {
                 >
                   <span>instagram.com/sweetenershops</span>
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                </a>
+                <a
+                  href={`mailto:${CONTACT_EMAIL}`}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#1C1C1E] underline underline-offset-4 hover:opacity-70 transition-opacity"
+                >
+                  <Mail className="w-3 h-3" aria-hidden="true" />
+                  <span>{CONTACT_EMAIL}</span>
                 </a>
               </div>
             )}
@@ -100,6 +107,15 @@ export function Footer({ onSelectView, dark = false }: FooterProps) {
         >
           <div className="flex flex-wrap items-center gap-3">
             <span>sweetenershop · est. 2018</span>
+            <span aria-hidden="true">·</span>
+            <a
+              href={`mailto:${CONTACT_EMAIL}`}
+              className={`underline underline-offset-4 transition-colors ${
+                dark ? 'hover:text-[#D6A586]' : 'hover:text-[#1C1C1E]'
+              }`}
+            >
+              {CONTACT_EMAIL}
+            </a>
             <span aria-hidden="true">·</span>
             <button
               type="button"

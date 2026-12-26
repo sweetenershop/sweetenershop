@@ -150,6 +150,7 @@ export default function App() {
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [savedTracks, setSavedTracks] = useState<SavedTrack[]>([]);
   const [routineLogs, setRoutineLogs] = useState<RoutineLog[]>([]);
+  const [routineLogsLoaded, setRoutineLogsLoaded] = useState(false);
   const [dailySubliminalIds, setDailySubliminalIds] = useState<string[]>([]);
   const [listenCounts, setListenCounts] = useState<Record<string, number>>({});
   const [hasProfileDoc, setHasProfileDoc] = useState(false);
@@ -628,10 +629,15 @@ export default function App() {
     if (syncedPublicListensRef.current === syncKey) return;
     syncedPublicListensRef.current = syncKey;
 
-    void updateDoc(doc(db, 'publicProfiles', uid), {
+    const patch: Record<string, unknown> = {
       totalListens: actualTotal,
       updatedAt: serverTimestamp(),
-    })
+    };
+    if (typeof currentPublicProfile.bio !== 'string') patch.bio = '';
+    if (typeof currentPublicProfile.avatarUrl !== 'string') patch.avatarUrl = '';
+    if (typeof currentPublicProfile.websiteUrl !== 'string') patch.websiteUrl = '';
+
+    void updateDoc(doc(db, 'publicProfiles', uid), patch)
       .then(() => {
         setProfilesByUid((prev) => {
           const existing = prev[uid];
@@ -647,7 +653,7 @@ export default function App() {
 
   // Sync distinct days listened count to publicProfiles/{uid}.listeningDaysCount for profile milestones.
   useEffect(() => {
-    if (!authReady || !uid || !verified || !currentPublicProfile) return;
+    if (!authReady || !uid || !verified || !routineLogsLoaded || !currentPublicProfile) return;
     const actualDays = getListeningDaysCount(routineLogs);
     const storedDays =
       typeof currentPublicProfile.listeningDaysCount === 'number'
@@ -658,10 +664,15 @@ export default function App() {
     if (syncedPublicDaysRef.current === syncKey) return;
     syncedPublicDaysRef.current = syncKey;
 
-    void updateDoc(doc(db, 'publicProfiles', uid), {
+    const patch: Record<string, unknown> = {
       listeningDaysCount: actualDays,
       updatedAt: serverTimestamp(),
-    })
+    };
+    if (typeof currentPublicProfile.bio !== 'string') patch.bio = '';
+    if (typeof currentPublicProfile.avatarUrl !== 'string') patch.avatarUrl = '';
+    if (typeof currentPublicProfile.websiteUrl !== 'string') patch.websiteUrl = '';
+
+    void updateDoc(doc(db, 'publicProfiles', uid), patch)
       .then(() => {
         setProfilesByUid((prev) => {
           const existing = prev[uid];
@@ -673,7 +684,7 @@ export default function App() {
         syncedPublicDaysRef.current = '';
         console.error('Could not sync listening days count:', error);
       });
-  }, [authReady, uid, verified, currentPublicProfile, routineLogs]);
+  }, [authReady, uid, verified, routineLogsLoaded, currentPublicProfile, routineLogs]);
 
   // Mark the verified admin account as the official @sweetenershop creator profile.
   useEffect(() => {
@@ -757,6 +768,7 @@ export default function App() {
       setPlaylists([]);
       setSavedTracks([]);
       setRoutineLogs([]);
+      setRoutineLogsLoaded(false);
       setDailySubliminalIds([]);
       setListenCounts({});
       setHasProfileDoc(false);
@@ -809,6 +821,10 @@ export default function App() {
               bio: '',
               avatarUrl: '',
               websiteUrl: '',
+              followersCount: 0,
+              totalListens: 0,
+              listeningDaysCount: 0,
+              ...(isAdmin ? { isCreator: true } : {}),
               createdAt: nowTs,
               updatedAt: nowTs,
             },
@@ -969,8 +985,12 @@ export default function App() {
             ...(d.data() as Omit<RoutineLog, 'id'>),
           }));
           setRoutineLogs(items);
+          setRoutineLogsLoaded(true);
         },
-        (error) => handleFirestoreError(error, OperationType.LIST, routinePath),
+        (error) => {
+          setRoutineLogsLoaded(true);
+          handleFirestoreError(error, OperationType.LIST, routinePath);
+        },
       ),
     );
 
