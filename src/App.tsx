@@ -215,12 +215,19 @@ export default function App() {
       if (!cloudMatch) return yt;
       return {
         ...cloudMatch,
+        title: yt.title || cloudMatch.title,
+        slug: yt.slug || cloudMatch.slug,
+        category: yt.category || cloudMatch.category,
         durationLabel:
           yt.durationLabel && yt.durationLabel !== 'youtube'
             ? yt.durationLabel
             : cloudMatch.durationLabel,
-        thumbnailUrl: yt.thumbnailUrl || cloudMatch.thumbnailUrl,
         youtubeUrl: yt.youtubeUrl || cloudMatch.youtubeUrl,
+        thumbnailUrl: yt.thumbnailUrl || cloudMatch.thumbnailUrl,
+        tagline: yt.tagline || cloudMatch.tagline,
+        audioNote: yt.audioNote || cloudMatch.audioNote,
+        benefits: yt.benefits.length > 0 ? yt.benefits : cloudMatch.benefits,
+        affirmations: yt.affirmations.length > 0 ? yt.affirmations : cloudMatch.affirmations,
       };
     });
 
@@ -232,24 +239,47 @@ export default function App() {
     return [...orderedFromChannel, ...customNonChannelDocs];
   }, [cleanCloudSubliminals, youtubeUploads]);
 
+  const subliminalNeedsSync = useCallback((existing: Subliminal, fresh: Subliminal) => {
+    if (
+      existing.youtubeId !== fresh.youtubeId ||
+      OLD_CHANNEL_YOUTUBE_IDS.has(existing.youtubeId) ||
+      existing.title !== fresh.title ||
+      existing.category !== fresh.category ||
+      existing.tagline !== fresh.tagline ||
+      (existing.audioNote || '') !== (fresh.audioNote || '') ||
+      existing.youtubeUrl !== fresh.youtubeUrl ||
+      existing.thumbnailUrl !== fresh.thumbnailUrl
+    ) {
+      return true;
+    }
+    if (
+      fresh.durationLabel &&
+      fresh.durationLabel !== 'youtube' &&
+      existing.durationLabel !== fresh.durationLabel
+    ) {
+      return true;
+    }
+    if (
+      JSON.stringify(existing.benefits || []) !== JSON.stringify(fresh.benefits || []) ||
+      JSON.stringify(existing.affirmations || []) !== JSON.stringify(fresh.affirmations || [])
+    ) {
+      return true;
+    }
+    return false;
+  }, []);
+
   const unsyncedYouTubeUploads = useMemo(() => {
     const cloudByYtId = new Map<string, Subliminal>();
-    const cloudById = new Map<string, Subliminal>();
     cloudSubliminals.forEach((item) => {
-      cloudById.set(item.id, item);
       if (item.youtubeId) cloudByYtId.set(item.youtubeId, item);
     });
     return youtubeUploads.filter((yt) => {
       if (!yt.youtubeId) return false;
       const byYt = cloudByYtId.get(yt.youtubeId);
       if (!byYt) return true;
-      return (
-        byYt.durationLabel === 'youtube' &&
-        Boolean(yt.durationLabel) &&
-        yt.durationLabel !== 'youtube'
-      );
+      return subliminalNeedsSync(byYt, yt);
     });
-  }, [cloudSubliminals, youtubeUploads]);
+  }, [cloudSubliminals, youtubeUploads, subliminalNeedsSync]);
 
   const cloudSubliminalIds = useMemo(
     () => new Set(cloudSubliminals.map((item) => item.id)),
@@ -2827,6 +2857,10 @@ export default function App() {
         const freshById = new Map(fresh.map((item) => [item.id, item]));
         const freshYtIds = new Set(fresh.map((item) => item.youtubeId).filter(Boolean));
         const cloudById = new Map(cloudSubliminals.map((item) => [item.id, item]));
+        const cloudByYtId = new Map<string, Subliminal>();
+        cloudSubliminals.forEach((item) => {
+          if (item.youtubeId) cloudByYtId.set(item.youtubeId, item);
+        });
 
         const batch = writeBatch(db);
         let writeCount = 0;
@@ -2847,7 +2881,7 @@ export default function App() {
           }
         });
 
-        // 2. Create missing channel uploads or update stale/duration-pending docs in Firestore
+        // 2. Create missing channel uploads or update stale/outdated docs in Firestore
         fresh.forEach((item) => {
           if (!item.youtubeId || !/^[a-zA-Z0-9_-]{1,128}$/.test(item.id)) return;
           const safeSlug = /^[a-z0-9-]+$/.test(item.slug)
@@ -2872,7 +2906,7 @@ export default function App() {
             featured: item.featured,
           };
 
-          const existingDoc = cloudById.get(item.id);
+          const existingDoc = cloudByYtId.get(item.youtubeId) || cloudById.get(item.id);
           if (!existingDoc) {
             batch.set(doc(db, path, item.id), {
               ...safeFields,
@@ -2881,13 +2915,12 @@ export default function App() {
             });
             writeCount += 1;
           } else if (
-            existingDoc.youtubeId !== item.youtubeId ||
-            OLD_CHANNEL_YOUTUBE_IDS.has(existingDoc.youtubeId) ||
-            (existingDoc.durationLabel === 'youtube' &&
-              safeFields.durationLabel &&
-              safeFields.durationLabel !== 'youtube')
+            subliminalNeedsSync(existingDoc, {
+              ...existingDoc,
+              ...safeFields,
+            })
           ) {
-            batch.update(doc(db, path, item.id), {
+            batch.update(doc(db, path, existingDoc.id), {
               ...safeFields,
               updatedAt: serverTimestamp(),
             });
@@ -2912,7 +2945,15 @@ export default function App() {
         setYoutubeSyncing(false);
       }
     },
-    [isAdmin, loadYouTubeUploads, youtubeUploads, cloudSubliminals, loadPublicCatalog, pushToast],
+    [
+      isAdmin,
+      loadYouTubeUploads,
+      youtubeUploads,
+      cloudSubliminals,
+      loadPublicCatalog,
+      pushToast,
+      subliminalNeedsSync,
+    ],
   );
 
   // Creator Studio (admin only)

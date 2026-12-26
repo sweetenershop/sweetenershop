@@ -459,12 +459,20 @@ export function SubliminalDrawer({
 
           {activeTab === 'affirmations' && (
             <div className="border-t border-[#E8E8EA] pt-5 space-y-4">
-              <p className="text-xs text-[#52525B] leading-relaxed bg-white border border-[#E8E8EA] p-4">
-                {ARE_OVER_HAVE_PHILOSOPHY}
-              </p>
+              {(!subliminal.audioNote || /“are” over “have”|"are" over "have"/i.test(subliminal.audioNote)) ? (
+                <p className="text-xs text-[#52525B] leading-relaxed bg-white border border-[#E8E8EA] p-4">
+                  {ARE_OVER_HAVE_PHILOSOPHY}
+                </p>
+              ) : (
+                <p className="text-xs text-[#52525B] leading-relaxed bg-white border border-[#E8E8EA] p-4">
+                  {subliminal.audioNote}
+                </p>
+              )}
               <div className="flex items-center justify-between gap-4">
                 <p className="text-xs text-[#71717A]">
-                  {subliminal.affirmations.length} “are” affirmations
+                  {(!subliminal.audioNote || /“are” over “have”|"are" over "have"/i.test(subliminal.audioNote))
+                    ? `${subliminal.affirmations.length} “are” affirmations`
+                    : `${subliminal.affirmations.length} affirmations`}
                 </p>
                 <button
                   type="button"
@@ -492,7 +500,7 @@ export function SubliminalDrawer({
             <div className="border-t border-[#E8E8EA] pt-5 space-y-6 text-sm text-[#52525B] leading-relaxed">
               <div className="space-y-1.5">
                 <p className="text-xs text-[#71717A]">the formula</p>
-                <p className="text-[#1C1C1E]">{DEFAULT_FORMULA_NOTE}</p>
+                <p className="text-[#1C1C1E]">{subliminal.audioNote || DEFAULT_FORMULA_NOTE}</p>
               </div>
 
               <div className="space-y-3 pt-4 border-t border-[#E8E8EA]">
