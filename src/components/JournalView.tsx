@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
+  FolderPlus,
   ImagePlus,
+  Layers,
   Link2,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -60,7 +63,9 @@ interface JournalViewProps {
     intention: string;
     category: VisionCategory;
     imageUrl: string;
+    groupName?: string;
   }) => Promise<void>;
+  onAssignVisionGroup?: (itemIds: string[], groupName: string) => Promise<void>;
   onDeleteVision: (itemId: string) => Promise<void>;
 }
 
@@ -75,6 +80,7 @@ export function JournalView({
   onUpdateEntry,
   onDeleteEntry,
   onCreateVision,
+  onAssignVisionGroup,
   onDeleteVision,
 }: JournalViewProps) {
   const [mode, setMode] = useState<DeskMode>('journal');
@@ -95,13 +101,34 @@ export function JournalView({
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Vision form state
+  // Vision form & pin grouping state
   const [caption, setCaption] = useState('');
   const [intention, setIntention] = useState('');
   const [visionCat, setVisionCat] = useState<VisionCategory>('lifestyle');
   const [imageUrl, setImageUrl] = useState('');
+  const [visionGroupInput, setVisionGroupInput] = useState('');
   const [visionError, setVisionError] = useState('');
   const [savingVision, setSavingVision] = useState(false);
+
+  const [activeGroupFilter, setActiveGroupFilter] = useState<'all' | 'ungrouped' | string>('all');
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedVisionIds, setSelectedVisionIds] = useState<Set<string>>(() => new Set());
+  const [bulkGroupInput, setBulkGroupInput] = useState('');
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [viewingGroupName, setViewingGroupName] = useState<string | null>(null);
+  const [renamingGroup, setRenamingGroup] = useState<{
+    originalName: string;
+    nextName: string;
+  } | null>(null);
+  const [quickAssignItemId, setQuickAssignItemId] = useState<string | null>(null);
+  const [quickAssignInput, setQuickAssignInput] = useState('');
+  const [groupEditor, setGroupEditor] = useState<{
+    mode: 'create' | 'edit';
+    initialName: string;
+    nameInput: string;
+    checkedIds: Set<string>;
+  } | null>(null);
+  const [pinterestTargetGroup, setPinterestTargetGroup] = useState('');
 
   // Pinterest OAuth & Pin Browser state
   const [pinterestConfigured, setPinterestConfigured] = useState<boolean>(true);
@@ -110,6 +137,7 @@ export function JournalView({
   const [pinterestConnecting, setPinterestConnecting] = useState<boolean>(false);
   const [pinterestError, setPinterestError] = useState<string>('');
   const [pinterestBoards, setPinterestBoards] = useState<PinterestBoard[]>([]);
+  const [pinterestIncludesSecret, setPinterestIncludesSecret] = useState<boolean>(true);
   const [selectedBoardId, setSelectedBoardId] = useState<string>('all');
   const [pinterestPins, setPinterestPins] = useState<PinterestPin[]>([]);
   const [pinsBookmark, setPinsBookmark] = useState<string | null>(null);
@@ -123,6 +151,48 @@ export function JournalView({
   const filteredEntries = useMemo(() => {
     return entries.filter((entry) => filterCat === 'all' || entry.category === filterCat);
   }, [entries, filterCat]);
+
+  const visionGroups = useMemo(() => {
+    const groupsMap = new Map<string, VisionItem[]>();
+    for (const item of visionItems) {
+      const name = (item.groupName || '').trim();
+      if (!name) continue;
+      const list = groupsMap.get(name);
+      if (list) {
+        list.push(item);
+      } else {
+        groupsMap.set(name, [item]);
+      }
+    }
+    return Array.from(groupsMap.entries()).map(([name, items]) => ({ name, items }));
+  }, [visionItems]);
+
+  const ungroupedVisionItems = useMemo(
+    () => visionItems.filter((item) => !(item.groupName || '').trim()),
+    [visionItems],
+  );
+
+  const effectiveGroupFilter = useMemo(() => {
+    if (activeGroupFilter === 'all') return 'all';
+    if (activeGroupFilter === 'ungrouped') {
+      return ungroupedVisionItems.length > 0 ? 'ungrouped' : 'all';
+    }
+    return visionGroups.some((g) => g.name === activeGroupFilter) ? activeGroupFilter : 'all';
+  }, [activeGroupFilter, ungroupedVisionItems.length, visionGroups]);
+
+  const visibleVisionItems = useMemo(() => {
+    if (effectiveGroupFilter === 'all') return visionItems;
+    if (effectiveGroupFilter === 'ungrouped') return ungroupedVisionItems;
+    return visionItems.filter((item) => (item.groupName || '').trim() === effectiveGroupFilter);
+  }, [effectiveGroupFilter, visionItems, ungroupedVisionItems]);
+
+  const viewingGroup = useMemo(
+    () =>
+      viewingGroupName
+        ? visionGroups.find((g) => g.name === viewingGroupName) || null
+        : null,
+    [viewingGroupName, visionGroups],
+  );
 
   const savedVisionByUrl = useMemo(() => {
     const map = new Map<string, VisionItem>();
@@ -162,8 +232,12 @@ export function JournalView({
           return;
         }
         if (boardsRes.ok) {
-          const boardsJson = (await boardsRes.json()) as { items?: PinterestBoard[] };
+          const boardsJson = (await boardsRes.json()) as {
+            items?: PinterestBoard[];
+            includesSecretBoards?: boolean;
+          };
           setPinterestBoards(Array.isArray(boardsJson.items) ? boardsJson.items : []);
+          setPinterestIncludesSecret(boardsJson.includesSecretBoards !== false);
         }
       }
 
@@ -404,12 +478,132 @@ export function JournalView({
         intention: intention.trim().slice(0, FIELD_LIMITS.visionIntention),
         category: visionCat,
         imageUrl: cleanUrl.slice(0, FIELD_LIMITS.visionImageUrl),
+        groupName: visionGroupInput.trim().slice(0, FIELD_LIMITS.visionGroupName),
       });
       setCaption('');
       setIntention('');
       setImageUrl('');
+      setVisionGroupInput('');
     } finally {
       setSavingVision(false);
+    }
+  }
+
+  function toggleVisionSelection(itemId: string) {
+    setSelectedVisionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(itemId)) {
+        next.delete(itemId);
+      } else {
+        next.add(itemId);
+      }
+      return next;
+    });
+  }
+
+  async function handleBulkGroupSelected(targetName: string) {
+    if (!onAssignVisionGroup || selectedVisionIds.size === 0 || bulkSaving) return;
+    const clean = targetName.trim().slice(0, FIELD_LIMITS.visionGroupName);
+    if (!clean) return;
+    setBulkSaving(true);
+    try {
+      await onAssignVisionGroup(Array.from(selectedVisionIds), clean);
+      setSelectedVisionIds(new Set());
+      setBulkGroupInput('');
+      setSelectMode(false);
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
+  async function handleBulkUngroupSelected() {
+    if (!onAssignVisionGroup || selectedVisionIds.size === 0 || bulkSaving) return;
+    setBulkSaving(true);
+    try {
+      await onAssignVisionGroup(Array.from(selectedVisionIds), '');
+      setSelectedVisionIds(new Set());
+      setSelectMode(false);
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
+  async function handleSaveGroupEditor(event: React.FormEvent) {
+    event.preventDefault();
+    if (!onAssignVisionGroup || !groupEditor || bulkSaving) return;
+    const cleanName = groupEditor.nameInput.trim().slice(0, FIELD_LIMITS.visionGroupName);
+    if (!cleanName) return;
+
+    const checkedArray = Array.from(groupEditor.checkedIds);
+    const removedIds =
+      groupEditor.mode === 'edit'
+        ? visionItems
+            .filter(
+              (item) =>
+                (item.groupName || '').trim() === groupEditor.initialName &&
+                !groupEditor.checkedIds.has(item.id),
+            )
+            .map((item) => item.id)
+        : [];
+
+    if (checkedArray.length === 0 && removedIds.length === 0) return;
+
+    setBulkSaving(true);
+    try {
+      if (checkedArray.length > 0) {
+        await onAssignVisionGroup(checkedArray, cleanName);
+      }
+      if (removedIds.length > 0) {
+        await onAssignVisionGroup(removedIds, '');
+      }
+      if (viewingGroupName === groupEditor.initialName) {
+        setViewingGroupName(checkedArray.length > 0 ? cleanName : null);
+      }
+      setGroupEditor(null);
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
+  async function handleRenameGroupSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!onAssignVisionGroup || !renamingGroup || bulkSaving) return;
+    const cleanNext = renamingGroup.nextName.trim().slice(0, FIELD_LIMITS.visionGroupName);
+    if (!cleanNext || cleanNext === renamingGroup.originalName) {
+      setRenamingGroup(null);
+      return;
+    }
+    const matchingIds = visionItems
+      .filter((item) => (item.groupName || '').trim() === renamingGroup.originalName)
+      .map((item) => item.id);
+    if (matchingIds.length === 0) {
+      setRenamingGroup(null);
+      return;
+    }
+    setBulkSaving(true);
+    try {
+      await onAssignVisionGroup(matchingIds, cleanNext);
+      if (viewingGroupName === renamingGroup.originalName) {
+        setViewingGroupName(cleanNext);
+      }
+      if (activeGroupFilter === renamingGroup.originalName) {
+        setActiveGroupFilter(cleanNext);
+      }
+      setRenamingGroup(null);
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
+  async function handleQuickAssignSingle(itemId: string, nextGroup: string) {
+    if (!onAssignVisionGroup || bulkSaving) return;
+    setBulkSaving(true);
+    try {
+      await onAssignVisionGroup([itemId], nextGroup.trim().slice(0, FIELD_LIMITS.visionGroupName));
+      setQuickAssignItemId(null);
+      setQuickAssignInput('');
+    } finally {
+      setBulkSaving(false);
     }
   }
 
@@ -468,6 +662,7 @@ export function JournalView({
     }
     setPinterestConnected(false);
     setPinterestBoards([]);
+    setPinterestIncludesSecret(true);
     setPinterestPins([]);
     setPinsBookmark(null);
     setSelectedBoardId('all');
@@ -498,6 +693,7 @@ export function JournalView({
         intention: derivedIntention,
         category: visionCat,
         imageUrl: pin.imageUrl.slice(0, FIELD_LIMITS.visionImageUrl),
+        groupName: pinterestTargetGroup.trim().slice(0, FIELD_LIMITS.visionGroupName),
       });
       setRecentlyPinnedUrls((prev) => {
         const next = new Set(prev);
@@ -875,7 +1071,7 @@ export function JournalView({
                 className="w-full px-3 py-2 text-sm border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
               />
             </label>
-            <label className="md:col-span-4 space-y-1 block">
+            <label className="md:col-span-3 space-y-1 block">
               <span className="text-xs text-[#52525B]">intention</span>
               <input
                 type="text"
@@ -901,7 +1097,19 @@ export function JournalView({
                 ))}
               </select>
             </label>
-            <label className="md:col-span-3 space-y-1 block">
+            <label className="md:col-span-2 space-y-1 block">
+              <span className="text-xs text-[#52525B]">group (optional)</span>
+              <input
+                type="text"
+                list="vision-group-suggestions"
+                value={visionGroupInput}
+                onChange={(event) => setVisionGroupInput(event.target.value)}
+                maxLength={FIELD_LIMITS.visionGroupName}
+                placeholder="e.g. morning glow"
+                className="w-full px-3 py-2 text-sm border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
+              />
+            </label>
+            <label className="md:col-span-2 space-y-1 block">
               <span className="text-xs text-[#52525B]">image url (optional)</span>
               <input
                 type="url"
@@ -912,6 +1120,11 @@ export function JournalView({
                 className="w-full px-3 py-2 text-sm border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
               />
             </label>
+            <datalist id="vision-group-suggestions">
+              {visionGroups.map((g) => (
+                <option key={g.name} value={g.name} />
+              ))}
+            </datalist>
             <div className="md:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="text-xs text-[#71717A]">
                 {visionError || 'leave image url blank for a quiet typographic affirmation card.'}
@@ -936,8 +1149,8 @@ export function JournalView({
                 </h2>
                 <p className="text-xs text-[#52525B]">
                   {pinterestConnected
-                    ? 'browse your saved pinterest boards and add pins straight onto your vision board.'
-                    : 'connect your pinterest account to browse your boards and pin favorite imagery here.'}
+                    ? 'browse your public and private pinterest boards and add pins straight onto your vision board.'
+                    : 'connect your pinterest account to browse your public and private boards and pin favorite imagery here.'}
                 </p>
               </div>
 
@@ -995,35 +1208,61 @@ export function JournalView({
 
             {pinterestConnected && (
               <div className="space-y-5 pt-2 border-t border-[#F2F2F3]">
-                {pinterestBoards.length > 0 && (
-                  <div className="flex items-center gap-1 p-1 bg-[#F2F2F3] overflow-x-auto max-w-full w-fit">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectBoard('all')}
-                      className={`px-3.5 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        selectedBoardId === 'all'
-                          ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
-                          : 'text-[#71717A] hover:text-[#1C1C1E]'
-                      }`}
-                    >
-                      all pins
-                    </button>
-                    {pinterestBoards.map((board) => (
+                {!pinterestIncludesSecret && (
+                  <p className="text-xs text-[#71717A] bg-[#FAFAFA] border border-[#E8E8EA] px-4 py-2.5 leading-relaxed">
+                    showing public boards only right now — click disconnect and reconnect pinterest
+                    once to grant private board access.
+                  </p>
+                )}
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  {pinterestBoards.length > 0 && (
+                    <div className="flex items-center gap-1 p-1 bg-[#F2F2F3] overflow-x-auto max-w-full w-fit">
                       <button
-                        key={board.id}
                         type="button"
-                        onClick={() => handleSelectBoard(board.id)}
+                        onClick={() => handleSelectBoard('all')}
                         className={`px-3.5 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                          selectedBoardId === board.id
+                          selectedBoardId === 'all'
                             ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
                             : 'text-[#71717A] hover:text-[#1C1C1E]'
                         }`}
                       >
-                        {board.name.toLowerCase()}
+                        all pins
                       </button>
-                    ))}
-                  </div>
-                )}
+                      {pinterestBoards.map((board) => (
+                        <button
+                          key={board.id}
+                          type="button"
+                          onClick={() => handleSelectBoard(board.id)}
+                          title={board.privacy === 'SECRET' ? 'private pinterest board' : undefined}
+                          className={`px-3.5 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
+                            selectedBoardId === board.id
+                              ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
+                              : 'text-[#71717A] hover:text-[#1C1C1E]'
+                          }`}
+                        >
+                          {board.privacy === 'SECRET' && (
+                            <Lock className="w-3 h-3 shrink-0 opacity-70" />
+                          )}
+                          <span>{board.name.toLowerCase()}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <label className="inline-flex items-center gap-2 text-xs text-[#52525B] shrink-0">
+                    <span>save into group</span>
+                    <input
+                      type="text"
+                      list="vision-group-suggestions"
+                      value={pinterestTargetGroup}
+                      onChange={(event) => setPinterestTargetGroup(event.target.value)}
+                      maxLength={FIELD_LIMITS.visionGroupName}
+                      placeholder="none"
+                      className="w-40 px-2.5 py-1.5 text-xs border border-[#D4D4D8] bg-white text-[#1C1C1E] focus:border-[#1C1C1E] outline-none"
+                    />
+                  </label>
+                </div>
 
                 {loadingPins && pinterestPins.length === 0 ? (
                   <div className="py-10 text-center text-xs text-[#71717A] inline-flex items-center justify-center gap-2 w-full">
@@ -1147,14 +1386,603 @@ export function JournalView({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {visionItems.map((item) => (
+            <div className="space-y-8">
+              {/* Pin groups toolbar & filter */}
+              <section className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="font-serif text-2xl text-[#1C1C1E]">pin groups &amp; board</h2>
+                    <p className="text-xs text-[#71717A]">
+                      {visionGroups.length} {visionGroups.length === 1 ? 'group' : 'groups'} ·{' '}
+                      {visionItems.length} {visionItems.length === 1 ? 'pin' : 'pins'}
+                    </p>
+                  </div>
+
+                  {onAssignVisionGroup && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectMode((prev) => {
+                            if (prev) setSelectedVisionIds(new Set());
+                            return !prev;
+                          });
+                        }}
+                        className={`px-3.5 py-2 text-xs border transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+                          selectMode
+                            ? 'bg-[#1C1C1E] text-[#FAFAFA] border-[#1C1C1E]'
+                            : 'bg-white text-[#1C1C1E] border-[#D4D4D8] hover:border-[#1C1C1E]'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>{selectMode ? 'done selecting' : 'select pins to group'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setGroupEditor({
+                            mode: 'create',
+                            initialName: '',
+                            nameInput: '',
+                            checkedIds: new Set(selectedVisionIds),
+                          })
+                        }
+                        className="px-4 py-2 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        <span>new group</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Group filter tabs */}
+                {visionGroups.length > 0 && (
+                  <div className="flex items-center gap-1 p-1 bg-[#F2F2F3] overflow-x-auto max-w-full w-fit">
+                    <button
+                      type="button"
+                      onClick={() => setActiveGroupFilter('all')}
+                      className={`px-3.5 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        effectiveGroupFilter === 'all'
+                          ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
+                          : 'text-[#71717A] hover:text-[#1C1C1E]'
+                      }`}
+                    >
+                      all pins ({visionItems.length})
+                    </button>
+                    {visionGroups.map((group) => (
+                      <button
+                        key={group.name}
+                        type="button"
+                        onClick={() => setActiveGroupFilter(group.name)}
+                        className={`px-3.5 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          effectiveGroupFilter === group.name
+                            ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
+                            : 'text-[#71717A] hover:text-[#1C1C1E]'
+                        }`}
+                      >
+                        {group.name} ({group.items.length})
+                      </button>
+                    ))}
+                    {ungroupedVisionItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveGroupFilter('ungrouped')}
+                        className={`px-3.5 py-1.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          effectiveGroupFilter === 'ungrouped'
+                            ? 'bg-white text-[#1C1C1E] font-medium shadow-xs'
+                            : 'text-[#71717A] hover:text-[#1C1C1E]'
+                        }`}
+                      >
+                        ungrouped ({ungroupedVisionItems.length})
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Multi-select grouping bar */}
+                {selectMode && onAssignVisionGroup && (
+                  <div className="bg-white border border-[#1C1C1E] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                      <span className="font-medium text-[#1C1C1E]">
+                        {selectedVisionIds.size} selected
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedVisionIds(new Set(visibleVisionItems.map((i) => i.id)))
+                        }
+                        className="underline underline-offset-4 text-[#52525B] hover:text-[#1C1C1E] cursor-pointer"
+                      >
+                        select all shown
+                      </button>
+                      {selectedVisionIds.size > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedVisionIds(new Set())}
+                          className="underline underline-offset-4 text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+                        >
+                          clear
+                        </button>
+                      )}
+                    </div>
+
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void handleBulkGroupSelected(bulkGroupInput);
+                      }}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        list="vision-group-suggestions"
+                        value={bulkGroupInput}
+                        onChange={(event) => setBulkGroupInput(event.target.value)}
+                        maxLength={FIELD_LIMITS.visionGroupName}
+                        placeholder="group name (new or existing)"
+                        className="px-3 py-1.5 text-xs border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none w-56"
+                      />
+                      <button
+                        type="submit"
+                        disabled={selectedVisionIds.size === 0 || !bulkGroupInput.trim() || bulkSaving}
+                        className="px-4 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:opacity-40 cursor-pointer"
+                      >
+                        {bulkSaving ? 'saving...' : 'group selected'}
+                      </button>
+                      {selectedVisionIds.size > 0 && (
+                        <button
+                          type="button"
+                          disabled={bulkSaving}
+                          onClick={() => void handleBulkUngroupSelected()}
+                          className="px-3 py-1.5 text-xs border border-[#D4D4D8] text-[#52525B] hover:border-[#1C1C1E] hover:text-[#1C1C1E] disabled:opacity-40 cursor-pointer"
+                        >
+                          ungroup
+                        </button>
+                      )}
+                    </form>
+                  </div>
+                )}
+
+                {/* Collage cards for each saved group */}
+                {visionGroups.length > 0 && effectiveGroupFilter === 'all' && !selectMode && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                    {visionGroups.map((group) => {
+                      const previewItems = group.items.slice(0, 4);
+                      return (
+                        <article
+                          key={group.name}
+                          className="bg-white border border-[#E8E8EA] hover:border-[#1C1C1E]/45 transition-colors flex flex-col justify-between group"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setViewingGroupName(group.name)}
+                            className="p-2.5 pb-0 text-left cursor-pointer block w-full"
+                          >
+                            <div className="grid grid-cols-2 gap-1 bg-[#F2F2F3] p-1 aspect-[4/3] overflow-hidden">
+                              {Array.from({ length: 4 }).map((_, slotIdx) => {
+                                const slotItem = previewItems[slotIdx];
+                                if (!slotItem) {
+                                  return (
+                                    <div
+                                      key={`${group.name}-empty-${slotIdx}`}
+                                      className="bg-[#FAFAFA] border border-[#E8E8EA]/60"
+                                    />
+                                  );
+                                }
+                                if (slotItem.imageUrl) {
+                                  return (
+                                    <div key={slotItem.id} className="overflow-hidden bg-white">
+                                      <img
+                                        src={slotItem.imageUrl}
+                                        alt={slotItem.caption}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover grayscale contrast-[0.98] group-hover:scale-[1.02] transition-transform duration-500"
+                                      />
+                                    </div>
+                                  );
+                                }
+                                return (
+                                  <div
+                                    key={slotItem.id}
+                                    className="bg-white p-2 flex items-center justify-center text-center overflow-hidden"
+                                  >
+                                    <p className="font-serif italic text-[11px] text-[#52525B] line-clamp-3 leading-snug">
+                                      “{slotItem.intention}”
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </button>
+
+                          <div className="p-4 flex items-center justify-between gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setViewingGroupName(group.name)}
+                              className="text-left min-w-0 cursor-pointer"
+                            >
+                              <h3 className="font-serif text-xl text-[#1C1C1E] truncate">
+                                {group.name}
+                              </h3>
+                              <p className="text-xs text-[#71717A]">
+                                {group.items.length} {group.items.length === 1 ? 'pin' : 'pins'}
+                              </p>
+                            </button>
+
+                            <div className="flex items-center gap-2 shrink-0 text-xs">
+                              <button
+                                type="button"
+                                onClick={() => setViewingGroupName(group.name)}
+                                className="px-3 py-1.5 border border-[#D4D4D8] text-[#1C1C1E] hover:border-[#1C1C1E] transition-colors cursor-pointer"
+                              >
+                                view
+                              </button>
+                              {onAssignVisionGroup && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setGroupEditor({
+                                      mode: 'edit',
+                                      initialName: group.name,
+                                      nameInput: group.name,
+                                      checkedIds: new Set(group.items.map((i) => i.id)),
+                                    })
+                                  }
+                                  className="px-2.5 py-1.5 text-[#52525B] hover:text-[#1C1C1E] underline underline-offset-4 cursor-pointer"
+                                >
+                                  edit
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Filtered pins grid */}
+              {effectiveGroupFilter !== 'all' && (
+                <div className="flex items-center justify-between gap-3 border-b border-[#E8E8EA] pb-3">
+                  <div className="flex items-center gap-3">
+                    <h3 className="font-serif text-2xl text-[#1C1C1E]">
+                      {effectiveGroupFilter}
+                    </h3>
+                    <span className="text-xs text-[#71717A]">
+                      {visibleVisionItems.length}{' '}
+                      {visibleVisionItems.length === 1 ? 'pin' : 'pins'}
+                    </span>
+                  </div>
+                  {effectiveGroupFilter !== 'ungrouped' && (
+                    <div className="flex items-center gap-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setViewingGroupName(effectiveGroupFilter)}
+                        className="underline underline-offset-4 text-[#1C1C1E] hover:opacity-70 cursor-pointer"
+                      >
+                        open gallery view
+                      </button>
+                      {onAssignVisionGroup && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGroupEditor({
+                              mode: 'edit',
+                              initialName: effectiveGroupFilter,
+                              nameInput: effectiveGroupFilter,
+                              checkedIds: new Set(visibleVisionItems.map((i) => i.id)),
+                            })
+                          }
+                          className="underline underline-offset-4 text-[#52525B] hover:text-[#1C1C1E] cursor-pointer"
+                        >
+                          edit group
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                {visibleVisionItems.map((item) => {
+                  const isSelected = selectedVisionIds.has(item.id);
+                  const itemGroup = (item.groupName || '').trim();
+                  const isQuickAssigning = quickAssignItemId === item.id;
+                  return (
+                    <article
+                      key={item.id}
+                      onClick={selectMode ? () => toggleVisionSelection(item.id) : undefined}
+                      className={`bg-white border flex flex-col justify-between group transition-colors relative ${
+                        selectMode
+                          ? isSelected
+                            ? 'border-[#1C1C1E] ring-1 ring-[#1C1C1E] cursor-pointer'
+                            : 'border-[#E8E8EA] hover:border-[#1C1C1E]/50 cursor-pointer'
+                          : 'border-[#E8E8EA]'
+                      }`}
+                    >
+                      {selectMode && (
+                        <div
+                          className={`absolute top-5 left-5 z-10 w-6 h-6 border flex items-center justify-center transition-colors ${
+                            isSelected
+                              ? 'bg-[#1C1C1E] border-[#1C1C1E] text-white'
+                              : 'bg-white/95 border-[#D4D4D8] text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </div>
+                      )}
+
+                      {item.imageUrl ? (
+                        <div
+                          className={`p-3 pb-0 ${!selectMode ? 'cursor-zoom-in' : ''}`}
+                          onClick={
+                            !selectMode ? () => setLightboxSrc(item.imageUrl) : undefined
+                          }
+                        >
+                          <FeatherImage
+                            src={item.imageUrl}
+                            alt={item.caption}
+                            aspectClass="aspect-[4/3]"
+                            feathered
+                          />
+                        </div>
+                      ) : (
+                        <div className="p-8 bg-gradient-to-b from-[#FFFFFF] to-[#F2F2F3] border-b border-[#F2F2F3] min-h-[160px] flex items-center justify-center text-center">
+                          <p className="font-serif italic text-xl text-[#1C1C1E] leading-snug">
+                            “{item.intention}”
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="p-5 space-y-3">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="space-y-1 min-w-0">
+                            <p className="text-xs text-[#71717A] flex flex-wrap items-center gap-1.5">
+                              <span>{item.category}</span>
+                              {itemGroup && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <button
+                                    type="button"
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      if (!selectMode) setViewingGroupName(itemGroup);
+                                    }}
+                                    className="text-[#1C1C1E] underline underline-offset-4 hover:opacity-70 cursor-pointer"
+                                  >
+                                    {itemGroup}
+                                  </button>
+                                </>
+                              )}
+                            </p>
+                            <h3 className="font-serif text-xl text-[#1C1C1E]">{item.caption}</h3>
+                            {item.imageUrl && (
+                              <p className="text-xs text-[#52525B] leading-relaxed">{item.intention}</p>
+                            )}
+                          </div>
+
+                          {!selectMode && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {onAssignVisionGroup && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isQuickAssigning) {
+                                      setQuickAssignItemId(null);
+                                    } else {
+                                      setQuickAssignItemId(item.id);
+                                      setQuickAssignInput(itemGroup);
+                                    }
+                                  }}
+                                  aria-label={`group ${item.caption}`}
+                                  title={itemGroup ? `grouped in ${itemGroup}` : 'add pin to a group'}
+                                  className={`p-1.5 transition-colors cursor-pointer ${
+                                    isQuickAssigning || itemGroup
+                                      ? 'text-[#1C1C1E]'
+                                      : 'text-[#A1A1AA] hover:text-[#1C1C1E]'
+                                  }`}
+                                >
+                                  <FolderPlus className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={pinningId === item.id}
+                                onClick={() => void handleDeleteVisionItem(item)}
+                                aria-label={`delete ${item.caption}`}
+                                title="delete from vision board"
+                                className="p-1.5 text-[#A1A1AA] hover:text-[#1C1C1E] disabled:opacity-40 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {!selectMode && isQuickAssigning && onAssignVisionGroup && (
+                          <form
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              void handleQuickAssignSingle(item.id, quickAssignInput);
+                            }}
+                            className="pt-2 border-t border-[#F2F2F3] flex items-center gap-1.5"
+                          >
+                            <input
+                              type="text"
+                              list="vision-group-suggestions"
+                              value={quickAssignInput}
+                              onChange={(event) => setQuickAssignInput(event.target.value)}
+                              maxLength={FIELD_LIMITS.visionGroupName}
+                              placeholder="group name..."
+                              className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={bulkSaving}
+                              className="px-3 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:opacity-40 cursor-pointer"
+                            >
+                              save
+                            </button>
+                            {itemGroup && (
+                              <button
+                                type="button"
+                                disabled={bulkSaving}
+                                onClick={() => void handleQuickAssignSingle(item.id, '')}
+                                className="px-2 py-1.5 text-xs text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+                                title="remove from group"
+                              >
+                                clear
+                              </button>
+                            )}
+                          </form>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Pin Group Gallery Viewer Modal */}
+      {viewingGroup && (
+        <div
+          className="fixed inset-0 z-40 bg-[#1C1C1E]/45 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6"
+          onClick={() => {
+            setViewingGroupName(null);
+            setRenamingGroup(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`pin group ${viewingGroup.name}`}
+        >
+          <div
+            className="bg-[#FAFAFA] border border-[#E8E8EA] w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="bg-white border-b border-[#E8E8EA] px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <p className="text-xs text-[#71717A]">
+                  pin group · {viewingGroup.items.length}{' '}
+                  {viewingGroup.items.length === 1 ? 'pin' : 'pins'}
+                </p>
+                {renamingGroup?.originalName === viewingGroup.name ? (
+                  <form
+                    onSubmit={(event) => void handleRenameGroupSubmit(event)}
+                    className="flex flex-wrap items-center gap-2 pt-0.5"
+                  >
+                    <input
+                      type="text"
+                      value={renamingGroup.nextName}
+                      onChange={(event) =>
+                        setRenamingGroup((prev) =>
+                          prev ? { ...prev, nextName: event.target.value } : null,
+                        )
+                      }
+                      maxLength={FIELD_LIMITS.visionGroupName}
+                      autoFocus
+                      className="px-3 py-1.5 text-sm border border-[#1C1C1E] bg-white outline-none w-56"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!renamingGroup.nextName.trim() || bulkSaving}
+                      className="px-3.5 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] cursor-pointer"
+                    >
+                      save name
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenamingGroup(null)}
+                      className="px-2.5 py-1.5 text-xs text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+                    >
+                      cancel
+                    </button>
+                  </form>
+                ) : (
+                  <h2 className="font-serif text-3xl text-[#1C1C1E] truncate">
+                    {viewingGroup.name}
+                  </h2>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {onAssignVisionGroup && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRenamingGroup({
+                          originalName: viewingGroup.name,
+                          nextName: viewingGroup.name,
+                        })
+                      }
+                      className="px-3 py-1.5 text-xs border border-[#D4D4D8] bg-white text-[#1C1C1E] hover:border-[#1C1C1E] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>rename</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGroupEditor({
+                          mode: 'edit',
+                          initialName: viewingGroup.name,
+                          nameInput: viewingGroup.name,
+                          checkedIds: new Set(viewingGroup.items.map((i) => i.id)),
+                        });
+                      }}
+                      className="px-3.5 py-1.5 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5" />
+                      <span>add / remove pins</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkSaving}
+                      onClick={() => {
+                        void onAssignVisionGroup(
+                          viewingGroup.items.map((i) => i.id),
+                          '',
+                        ).then(() => {
+                          setViewingGroupName(null);
+                        });
+                      }}
+                      className="px-3 py-1.5 text-xs border border-[#E8E8EA] text-[#71717A] hover:text-[#1C1C1E] hover:border-[#1C1C1E] cursor-pointer"
+                    >
+                      ungroup all
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewingGroupName(null);
+                    setRenamingGroup(null);
+                  }}
+                  aria-label="close group viewer"
+                  className="p-2 text-[#52525B] hover:text-[#1C1C1E] hover:bg-[#F2F2F3] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="p-6 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              {viewingGroup.items.map((item) => (
                 <article
-                  key={item.id}
-                  className="bg-white border border-[#E8E8EA] flex flex-col justify-between group"
+                  key={`viewer-${item.id}`}
+                  className="bg-white border border-[#E8E8EA] flex flex-col justify-between"
                 >
                   {item.imageUrl ? (
-                    <div className="p-3 pb-0">
+                    <div
+                      className="p-3 pb-0 cursor-zoom-in"
+                      onClick={() => setLightboxSrc(item.imageUrl)}
+                    >
                       <FeatherImage
                         src={item.imageUrl}
                         alt={item.caption}
@@ -1169,29 +1997,170 @@ export function JournalView({
                       </p>
                     </div>
                   )}
-                  <div className="p-5 flex items-start justify-between gap-3">
+
+                  <div className="p-4 flex items-start justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <p className="text-xs text-[#71717A]">{item.category}</p>
-                      <h3 className="font-serif text-xl text-[#1C1C1E]">{item.caption}</h3>
+                      <h3 className="font-serif text-lg text-[#1C1C1E]">{item.caption}</h3>
                       {item.imageUrl && (
                         <p className="text-xs text-[#52525B] leading-relaxed">{item.intention}</p>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      disabled={pinningId === item.id}
-                      onClick={() => void handleDeleteVisionItem(item)}
-                      aria-label={`delete ${item.caption}`}
-                      title="delete from vision board"
-                      className="p-1.5 text-[#A1A1AA] hover:text-[#1C1C1E] disabled:opacity-40 shrink-0 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {onAssignVisionGroup && (
+                      <button
+                        type="button"
+                        disabled={bulkSaving}
+                        onClick={() => void onAssignVisionGroup([item.id], '')}
+                        title="remove pin from group"
+                        className="px-2 py-1 text-[11px] border border-[#E8E8EA] text-[#71717A] hover:text-[#1C1C1E] hover:border-[#1C1C1E] shrink-0 cursor-pointer"
+                      >
+                        remove
+                      </button>
+                    )}
                   </div>
                 </article>
               ))}
             </div>
-          )}
+          </div>
+        </div>
+      )}
+
+      {/* Create / Edit Pin Group Picker Modal */}
+      {groupEditor && onAssignVisionGroup && (
+        <div
+          className="fixed inset-0 z-50 bg-[#1C1C1E]/45 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6"
+          onClick={() => setGroupEditor(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={groupEditor.mode === 'create' ? 'create pin group' : 'edit pin group'}
+        >
+          <form
+            onSubmit={(event) => void handleSaveGroupEditor(event)}
+            onClick={(event) => event.stopPropagation()}
+            className="bg-white border border-[#E8E8EA] w-full max-w-3xl max-h-[86vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-[#E8E8EA] flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs text-[#71717A]">vision board collection</p>
+                <h2 className="font-serif text-2xl text-[#1C1C1E]">
+                  {groupEditor.mode === 'create' ? 'group pins together' : `edit “${groupEditor.initialName}”`}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGroupEditor(null)}
+                aria-label="close group editor"
+                className="p-2 text-[#52525B] hover:text-[#1C1C1E] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-4 border-b border-[#F2F2F3] space-y-1.5">
+              <label className="text-xs text-[#52525B] block" htmlFor="group-editor-name">
+                group name
+              </label>
+              <input
+                id="group-editor-name"
+                type="text"
+                value={groupEditor.nameInput}
+                onChange={(event) =>
+                  setGroupEditor((prev) =>
+                    prev ? { ...prev, nameInput: event.target.value } : null,
+                  )
+                }
+                maxLength={FIELD_LIMITS.visionGroupName}
+                placeholder="e.g. dream apartment, summer glow"
+                required
+                className="w-full px-3 py-2 text-sm border border-[#D4D4D8] focus:border-[#1C1C1E] outline-none"
+              />
+            </div>
+
+            <div className="p-6 overflow-y-auto flex-1 space-y-3">
+              <p className="text-xs text-[#71717A]">
+                click pins below to include them in this group ({groupEditor.checkedIds.size} chosen):
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {visionItems.map((item) => {
+                  const checked = groupEditor.checkedIds.has(item.id);
+                  const currentGroup = (item.groupName || '').trim();
+                  return (
+                    <button
+                      key={`pick-${item.id}`}
+                      type="button"
+                      onClick={() =>
+                        setGroupEditor((prev) => {
+                          if (!prev) return null;
+                          const next = new Set(prev.checkedIds);
+                          if (next.has(item.id)) next.delete(item.id);
+                          else next.add(item.id);
+                          return { ...prev, checkedIds: next };
+                        })
+                      }
+                      className={`text-left border p-2 transition-colors relative cursor-pointer ${
+                        checked
+                          ? 'border-[#1C1C1E] bg-[#FAFAFA] ring-1 ring-[#1C1C1E]'
+                          : 'border-[#E8E8EA] bg-white hover:border-[#D4D4D8]'
+                      }`}
+                    >
+                      <div
+                        className={`absolute top-3.5 right-3.5 z-10 w-5 h-5 border flex items-center justify-center ${
+                          checked
+                            ? 'bg-[#1C1C1E] border-[#1C1C1E] text-white'
+                            : 'bg-white/95 border-[#D4D4D8] text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                      </div>
+                      {item.imageUrl ? (
+                        <FeatherImage
+                          src={item.imageUrl}
+                          alt={item.caption}
+                          aspectClass="aspect-[4/3]"
+                          feathered={false}
+                        />
+                      ) : (
+                        <div className="aspect-[4/3] bg-[#F2F2F3] p-3 flex items-center justify-center text-center">
+                          <p className="font-serif italic text-xs text-[#52525B] line-clamp-3">
+                            “{item.intention}”
+                          </p>
+                        </div>
+                      )}
+                      <p className="text-xs font-medium text-[#1C1C1E] truncate mt-2">
+                        {item.caption}
+                      </p>
+                      {currentGroup && currentGroup !== groupEditor.initialName && (
+                        <p className="text-[11px] text-[#71717A] truncate">
+                          currently in {currentGroup}
+                        </p>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-[#E8E8EA] bg-[#FAFAFA] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setGroupEditor(null)}
+                className="px-4 py-2 text-xs text-[#71717A] hover:text-[#1C1C1E] cursor-pointer"
+              >
+                cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  !groupEditor.nameInput.trim() ||
+                  (groupEditor.checkedIds.size === 0 && groupEditor.mode === 'create') ||
+                  bulkSaving
+                }
+                className="px-5 py-2 text-xs font-medium bg-[#1C1C1E] text-[#FAFAFA] hover:bg-[#323236] disabled:opacity-40 cursor-pointer"
+              >
+                {bulkSaving ? 'saving...' : 'save group'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

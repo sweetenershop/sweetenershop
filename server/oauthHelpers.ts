@@ -12,6 +12,7 @@ interface PendingStateEntry {
 
 interface SessionEntry {
   accessToken: string;
+  scope?: string;
   expiresAt: number;
 }
 
@@ -84,7 +85,7 @@ export function consumeOAuthState(
   );
 }
 
-export function saveSessionToken(sessionId: string, accessToken: string): void {
+export function saveSessionToken(sessionId: string, accessToken: string, scope?: string): void {
   const now = Date.now();
   for (const [key, entry] of sessions.entries()) {
     if (entry.expiresAt <= now) sessions.delete(key);
@@ -94,7 +95,7 @@ export function saveSessionToken(sessionId: string, accessToken: string): void {
     if (!oldestKey) break;
     sessions.delete(oldestKey);
   }
-  sessions.set(sessionId, { accessToken, expiresAt: now + SESSION_TTL_MS });
+  sessions.set(sessionId, { accessToken, scope, expiresAt: now + SESSION_TTL_MS });
 }
 
 export function getSessionToken(sessionId: string | undefined): string | null {
@@ -106,6 +107,13 @@ export function getSessionToken(sessionId: string | undefined): string | null {
     return null;
   }
   return entry.accessToken;
+}
+
+export function getSessionScope(sessionId: string | undefined): string | null {
+  if (!sessionId) return null;
+  const entry = sessions.get(sessionId);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return entry.scope || null;
 }
 
 export function deleteSessionToken(sessionId: string | undefined): void {

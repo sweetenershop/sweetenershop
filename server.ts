@@ -28,7 +28,7 @@ import { resolveYouTubeInput } from './server/youtubeResolve.ts';
 const PINTEREST_AUTHORIZE_URL = 'https://www.pinterest.com/oauth/';
 const PINTEREST_TOKEN_URL = 'https://api.pinterest.com/v5/oauth/token';
 const PINTEREST_API_BASE = 'https://api.pinterest.com/v5';
-const PINTEREST_SCOPE = 'boards:read,pins:read';
+const PINTEREST_SCOPE = 'boards:read,boards:read_secret,pins:read,pins:read_secret';
 
 const app = express();
 // Nginx terminates TLS and forwards X-Forwarded-Proto: https in Cloud Run preview
@@ -162,6 +162,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
 
     const tokenData = (await tokenResp.json()) as {
       access_token?: string;
+      scope?: string;
       message?: string;
       error?: string;
     };
@@ -171,7 +172,7 @@ app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
     }
 
     const sessionId = crypto.randomBytes(32).toString('hex');
-    saveSessionToken(sessionId, tokenData.access_token);
+    saveSessionToken(sessionId, tokenData.access_token, tokenData.scope);
     res.cookie(SESSION_COOKIE_NAME, sessionId, {
       ...BASE_COOKIE_OPTIONS,
       maxAge: 7 * 24 * 60 * 60 * 1000,
@@ -207,7 +208,7 @@ app.post('/api/auth/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-// 5. Fetch user's Pinterest boards
+// 5. Fetch user's Pinterest boards (public and secret/private)
 app.get('/api/pinterest/boards', async (req, res) => {
   const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
   const accessToken = getSessionToken(sid);
@@ -216,47 +217,106 @@ app.get('/api/pinterest/boards', async (req, res) => {
     return;
   }
 
-  try {
-    const apiRes = await fetch(`${PINTEREST_API_BASE}/boards?page_size=25`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: 'application/json',
-      },
-    });
+  const fetchBoardsPage = async (privacyParam: 'PUBLIC_AND_SECRET' | 'PUBLIC') => {
+    const collected: Array<Record<string, unknown>> = [];
+    let bookmark: string | undefined;
+    for (let page = 0; page < 3; page++) {
+      const params = new URLSearchParams({
+        page_size: '100',
+        privacy: privacyParam,
+      });
+      if (bookmark) params.set('bookmark', bookmark);
 
-    if (apiRes.status === 401) {
+      const apiRes = await fetch(`${PINTEREST_API_BASE}/boards?${params.toString()}`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json',
+        },
+      });
+
+      if (apiRes.status === 401) {
+        return { status: 401 as const, items: [] as Array<Record<string, unknown>>, error: 'Pinterest session expired. Please reconnect.' };
+      }
+
+      const payload = (await apiRes.json()) as {
+        items?: Array<Record<string, unknown>>;
+        bookmark?: string;
+        message?: string;
+      };
+
+      if (!apiRes.ok) {
+        return {
+          status: apiRes.status,
+          items: [] as Array<Record<string, unknown>>,
+          error: payload.message || 'Could not load Pinterest boards.',
+        };
+      }
+
+      if (Array.isArray(payload.items)) {
+        collected.push(...payload.items);
+      }
+
+      if (typeof payload.bookmark === 'string' && payload.bookmark.trim()) {
+        bookmark = payload.bookmark.trim();
+      } else {
+        break;
+      }
+    }
+    return { status: 200 as const, items: collected, error: '' };
+  };
+
+  try {
+    let includesSecretBoards = true;
+    let result = await fetchBoardsPage('PUBLIC_AND_SECRET');
+
+    if (result.status === 401) {
       deleteSessionToken(sid);
       res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
-      res.status(401).json({ error: 'Pinterest session expired. Please reconnect.' });
+      res.status(401).json({ error: result.error });
       return;
     }
 
-    const payload = (await apiRes.json()) as {
-      items?: Array<Record<string, unknown>>;
-      message?: string;
-    };
+    // If an older token lacks boards:read_secret, gracefully fall back to public boards
+    if (result.status === 403) {
+      includesSecretBoards = false;
+      result = await fetchBoardsPage('PUBLIC');
+      if (result.status === 401) {
+        deleteSessionToken(sid);
+        res.clearCookie(SESSION_COOKIE_NAME, BASE_COOKIE_OPTIONS);
+        res.status(401).json({ error: result.error });
+        return;
+      }
+    }
 
-    if (!apiRes.ok) {
-      res.status(apiRes.status).json({
-        error: payload.message || 'Could not load Pinterest boards.',
+    if (result.status !== 200) {
+      res.status(result.status).json({
+        error: result.error || 'Could not load Pinterest boards.',
       });
       return;
     }
 
-    const items = (payload.items || [])
+    const items = result.items
       .filter((b) => typeof b['id'] === 'string' && typeof b['name'] === 'string')
       .map((b) => {
         const media = b['media'] as { image_cover_url?: unknown } | undefined;
+        const rawPrivacy = typeof b['privacy'] === 'string' ? b['privacy'].toUpperCase() : 'PUBLIC';
+        const privacy =
+          rawPrivacy === 'SECRET'
+            ? 'SECRET'
+            : rawPrivacy === 'PROTECTED'
+              ? 'PROTECTED'
+              : 'PUBLIC';
         return {
           id: String(b['id']),
           name: String(b['name']).slice(0, 120),
           description: typeof b['description'] === 'string' ? b['description'].slice(0, 240) : '',
           pinCount: typeof b['pin_count'] === 'number' ? b['pin_count'] : 0,
           coverUrl: sanitizeHttpsUrl(media?.image_cover_url),
+          privacy,
         };
       });
 
-    res.json({ items });
+    res.json({ items, includesSecretBoards });
   } catch (err) {
     console.error('Pinterest boards proxy error:', err);
     res.status(500).json({ error: 'Could not reach Pinterest right now.' });
@@ -313,8 +373,12 @@ app.get('/api/pinterest/pins', async (req, res) => {
     };
 
     if (!apiRes.ok) {
+      const errorMsg =
+        apiRes.status === 403 && rawBoardId
+          ? 'Could not open this private board. Try disconnecting and reconnecting Pinterest to approve private board access.'
+          : payload.message || 'Could not load Pinterest pins.';
       res.status(apiRes.status).json({
-        error: payload.message || 'Could not load Pinterest pins.',
+        error: errorMsg,
       });
       return;
     }

@@ -19,6 +19,7 @@ export function PrivacyConsentModal({
 }: PrivacyConsentModalProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [hasScrolledToEnd, setHasScrolledToEnd] = useState(false);
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
   const [checked, setChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -35,6 +36,7 @@ export function PrivacyConsentModal({
   useEffect(() => {
     if (!open || loading) {
       setHasScrolledToEnd(false);
+      setAgeConfirmed(false);
       setChecked(false);
       setErrorText('');
       return;
@@ -62,7 +64,7 @@ export function PrivacyConsentModal({
   if (!open) return null;
 
   async function handleAgreeClick() {
-    if (!hasScrolledToEnd || !checked || submitting) return;
+    if (!hasScrolledToEnd || !ageConfirmed || !checked || submitting) return;
     setErrorText('');
     setSubmitting(true);
     try {
@@ -116,11 +118,11 @@ export function PrivacyConsentModal({
               )}
             </div>
             <h2 className="font-serif text-2xl sm:text-3xl text-[var(--pl-ink)] leading-tight">
-              read &amp; agree to our privacy policy
+              age confirmation (18+) &amp; privacy policy
             </h2>
             <p className="text-xs text-[var(--pl-muted)] leading-relaxed">
-              before entering your signed-in sweetener sanctuary, please read through how we handle
-              your account, journal photos, pinterest connection, and community posts.
+              sweetener is strictly for adults 18 and older. before entering your signed-in
+              sanctuary, please confirm your age and read through our privacy policy below.
             </p>
           </div>
 
@@ -152,34 +154,61 @@ export function PrivacyConsentModal({
               </p>
             )}
 
-            <label
-              className={`flex items-start gap-3 text-xs select-none ${
-                hasScrolledToEnd ? 'cursor-pointer text-[var(--pl-ink)]' : 'opacity-50 cursor-not-allowed text-[var(--pl-subtle)]'
-              }`}
-            >
-              <span className="relative mt-0.5 flex items-center justify-center shrink-0">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={!hasScrolledToEnd || submitting}
-                  onChange={(event) => setChecked(event.target.checked)}
-                  className="peer sr-only"
-                />
-                <span
-                  aria-hidden="true"
-                  className={`w-4 h-4 rounded-xs border flex items-center justify-center transition-colors ${
-                    checked
-                      ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
-                      : 'bg-[var(--pl-bg)] border-[var(--pl-border-strong)] text-transparent'
-                  }`}
-                >
-                  <Check className="w-3 h-3 stroke-[2.75]" />
+            <div className="space-y-2.5">
+              <label className="flex items-start gap-3 text-xs select-none cursor-pointer text-[var(--pl-ink)]">
+                <span className="relative mt-0.5 flex items-center justify-center shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={ageConfirmed}
+                    disabled={submitting}
+                    onChange={(event) => setAgeConfirmed(event.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`w-4 h-4 rounded-xs border flex items-center justify-center transition-colors ${
+                      ageConfirmed
+                        ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
+                        : 'bg-[var(--pl-bg)] border-[var(--pl-border-strong)] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3 h-3 stroke-[2.75]" />
+                  </span>
                 </span>
-              </span>
-              <span className="leading-relaxed">
-                i have read and agree to the sweetener privacy policy.
-              </span>
-            </label>
+                <span className="leading-relaxed">
+                  i confirm that i am at least 18 years old.
+                </span>
+              </label>
+
+              <label
+                className={`flex items-start gap-3 text-xs select-none ${
+                  hasScrolledToEnd ? 'cursor-pointer text-[var(--pl-ink)]' : 'opacity-50 cursor-not-allowed text-[var(--pl-subtle)]'
+                }`}
+              >
+                <span className="relative mt-0.5 flex items-center justify-center shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!hasScrolledToEnd || submitting}
+                    onChange={(event) => setChecked(event.target.checked)}
+                    className="peer sr-only"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`w-4 h-4 rounded-xs border flex items-center justify-center transition-colors ${
+                      checked
+                        ? 'bg-[var(--pl-accent)] border-[var(--pl-accent)] text-[var(--pl-accent-ink)]'
+                        : 'bg-[var(--pl-bg)] border-[var(--pl-border-strong)] text-transparent'
+                    }`}
+                  >
+                    <Check className="w-3 h-3 stroke-[2.75]" />
+                  </span>
+                </span>
+                <span className="leading-relaxed">
+                  i have read and agree to the sweetener privacy policy.
+                </span>
+              </label>
+            </div>
 
             {errorText && <p className="text-xs text-[#9E4F4F]">{errorText}</p>}
 
@@ -196,7 +225,7 @@ export function PrivacyConsentModal({
 
               <button
                 type="button"
-                disabled={!hasScrolledToEnd || !checked || submitting || signingOut}
+                disabled={!hasScrolledToEnd || !ageConfirmed || !checked || submitting || signingOut}
                 onClick={() => void handleAgreeClick()}
                 className="px-6 py-2.5 text-xs font-medium bg-[var(--pl-accent)] text-[var(--pl-accent-ink)] hover:bg-[var(--pl-accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >

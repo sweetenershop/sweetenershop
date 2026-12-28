@@ -409,46 +409,50 @@ export function ResultsView({
                       {daysLeftLabel} · awarded {nextDateLabel}
                     </p>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {topThree.map((entry) => {
-                      const entryName = entry.profile.displayName || 'listener';
-                      const entryAvatar =
-                        entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
-                          ? entry.profile.avatarUrl
-                          : '';
-                      const meta = LISTEN_RANK_META[entry.rank];
-                      return (
-                        <button
-                          key={entry.uid}
-                          type="button"
-                          onClick={() => onOpenUserProfile(entry.uid)}
-                          className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xs hover:bg-[#2A2E2B]/70 transition-colors cursor-pointer min-w-0"
-                        >
-                          <RankedAvatar
-                            src={entryAvatar}
-                            alt={entryName}
-                            initial={entryName.slice(0, 1).toLowerCase()}
-                            rank={entry.rank}
-                            size="card"
-                          />
-                          <p className="text-[11px] font-medium text-[#E8DCE0] inline-flex items-center justify-center gap-1 max-w-full">
-                            <span className="truncate">
-                              {entry.profile.handle ? `@${entry.profile.handle}` : entryName}
-                            </span>
-                            {isVerifiedProfile(entry.profile) && (
-                              <VerifiedBadge
-                                kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
-                                size="xs"
-                              />
-                            )}
-                          </p>
-                          <p className={`text-[10px] tabular-nums ${meta.textClass}`}>
-                            {entry.totalListens} {entry.totalListens === 1 ? 'listen' : 'listens'}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {topThree.length === 0 ? (
+                    <p className="text-xs text-[#C7B6D4] py-2">no ranked listeners yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-3 gap-2">
+                      {topThree.map((entry) => {
+                        const entryName = entry.profile.displayName || 'listener';
+                        const entryAvatar =
+                          entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
+                            ? entry.profile.avatarUrl
+                            : '';
+                        const meta = LISTEN_RANK_META[entry.rank];
+                        return (
+                          <button
+                            key={entry.uid}
+                            type="button"
+                            onClick={() => onOpenUserProfile(entry.uid)}
+                            className="flex flex-col items-center gap-1.5 py-2 px-1 rounded-xs hover:bg-[#2A2E2B]/70 transition-colors cursor-pointer min-w-0"
+                          >
+                            <RankedAvatar
+                              src={entryAvatar}
+                              alt={entryName}
+                              initial={entryName.slice(0, 1).toLowerCase()}
+                              rank={entry.rank}
+                              size="card"
+                            />
+                            <p className="text-[11px] font-medium text-[#E8DCE0] inline-flex items-center justify-center gap-1 max-w-full">
+                              <span className="truncate">
+                                {entry.profile.handle ? `@${entry.profile.handle}` : entryName}
+                              </span>
+                              {isVerifiedProfile(entry.profile) && (
+                                <VerifiedBadge
+                                  kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
+                                  size="xs"
+                                />
+                              )}
+                            </p>
+                            <p className={`text-[10px] tabular-nums ${meta.textClass}`}>
+                              {entry.totalListens} {entry.totalListens === 1 ? 'listen' : 'listens'}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {monthlyWinners[0] && (
                     <p className="text-[11px] text-[#C7B6D4] border-t border-[#2A2E2B] pt-2.5">
                       {formatMonthKeyLabel(monthlyWinners[0].monthKey)} winner:{' '}
@@ -1030,59 +1034,63 @@ export function ResultsView({
                       awarded {nextDateLabel}
                     </p>
                   </div>
-                  <div className="divide-y divide-[#2A2E2B]">
-                    {topThree.map((entry, idx) => {
-                      const entryName = entry.profile.displayName || 'listener';
-                      const entryAvatar =
-                        entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
-                          ? entry.profile.avatarUrl
-                          : '';
-                      const meta = LISTEN_RANK_META[entry.rank];
-                      return (
-                        <button
-                          key={entry.uid}
-                          type="button"
-                          onClick={() => onOpenUserProfile(entry.uid)}
-                          className="w-full py-3 first:pt-1 last:pb-1 flex items-center gap-3 text-left group cursor-pointer"
-                        >
-                          <RankedAvatar
-                            src={entryAvatar}
-                            alt={entryName}
-                            initial={entryName.slice(0, 1).toLowerCase()}
-                            rank={entry.rank}
-                            size="card"
-                          />
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p
-                              className={`text-[11px] font-medium ${
-                                idx === 0 ? 'text-[#b08328]' : meta.textClass
-                              }`}
-                            >
-                              {meta.placeLabel}
-                            </p>
-                            <p className="text-sm font-medium text-[#E8DCE0] group-hover:text-[#D6A586] transition-colors inline-flex items-center gap-1.5 max-w-full">
-                              <span className="truncate">{entryName}</span>
-                              {isVerifiedProfile(entry.profile) && (
-                                <VerifiedBadge
-                                  kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
-                                  size="xs"
-                                />
-                              )}
-                            </p>
-                            {entry.profile.handle && (
-                              <p className="text-xs text-[#C7B6D4] truncate">
-                                @{entry.profile.handle}
+                  {topThree.length === 0 ? (
+                    <p className="text-xs text-[#C7B6D4] py-2">no ranked listeners yet.</p>
+                  ) : (
+                    <div className="divide-y divide-[#2A2E2B]">
+                      {topThree.map((entry, idx) => {
+                        const entryName = entry.profile.displayName || 'listener';
+                        const entryAvatar =
+                          entry.profile.avatarUrl && isValidJournalPhotoUrl(entry.profile.avatarUrl)
+                            ? entry.profile.avatarUrl
+                            : '';
+                        const meta = LISTEN_RANK_META[entry.rank];
+                        return (
+                          <button
+                            key={entry.uid}
+                            type="button"
+                            onClick={() => onOpenUserProfile(entry.uid)}
+                            className="w-full py-3 first:pt-1 last:pb-1 flex items-center gap-3 text-left group cursor-pointer"
+                          >
+                            <RankedAvatar
+                              src={entryAvatar}
+                              alt={entryName}
+                              initial={entryName.slice(0, 1).toLowerCase()}
+                              rank={entry.rank}
+                              size="card"
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <p
+                                className={`text-[11px] font-medium ${
+                                  idx === 0 ? 'text-[#b08328]' : meta.textClass
+                                }`}
+                              >
+                                {meta.placeLabel}
                               </p>
-                            )}
-                            <p className="text-xs text-[#B4A4C9] tabular-nums pt-0.5">
-                              {entry.totalListens}{' '}
-                              {entry.totalListens === 1 ? 'listen' : 'listens'}
-                            </p>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                              <p className="text-sm font-medium text-[#E8DCE0] group-hover:text-[#D6A586] transition-colors inline-flex items-center gap-1.5 max-w-full">
+                                <span className="truncate">{entryName}</span>
+                                {isVerifiedProfile(entry.profile) && (
+                                  <VerifiedBadge
+                                    kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
+                                    size="xs"
+                                  />
+                                )}
+                              </p>
+                              {entry.profile.handle && (
+                                <p className="text-xs text-[#C7B6D4] truncate">
+                                  @{entry.profile.handle}
+                                </p>
+                              )}
+                              <p className="text-xs text-[#B4A4C9] tabular-nums pt-0.5">
+                                {entry.totalListens}{' '}
+                                {entry.totalListens === 1 ? 'listen' : 'listens'}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => setLeaderboardOpen(true)}

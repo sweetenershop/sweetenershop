@@ -492,13 +492,14 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'ownerId', 'caption', 'intention', 'category',
-          'imageUrl', 'createdAt', 'updatedAt'
+          'imageUrl', 'groupName', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == userId
         && isValidString(data.caption, 1, 100)
         && isValidString(data.intention, 1, 320)
         && data.category in ['face', 'body', 'mindset', 'lifestyle']
         && isValidOptionalUrl(data.imageUrl, 500)
+        && (!('groupName' in data) || isValidString(data.groupName, 0, 60))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -1199,7 +1200,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'caption', 'intention', 'category', 'imageUrl', 'updatedAt'
+            'caption', 'intention', 'category', 'imageUrl', 'groupName', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(itemId);
       }

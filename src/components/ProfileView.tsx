@@ -183,6 +183,7 @@ export function ProfileView({
   const isOwnProfile = Boolean(currentUid && targetUid && currentUid === targetUid);
 
   const [tab, setTab] = useState<ProfileTab>('posts');
+  const [visionGroupFilter, setVisionGroupFilter] = useState<string>('all');
   const [selectedPost, setSelectedPost] = useState<CommunityResult | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
@@ -212,6 +213,7 @@ export function ProfileView({
 
   useEffect(() => {
     setTab('posts');
+    setVisionGroupFilter('all');
     setFollowListModal(null);
   }, [targetUid]);
 
@@ -1061,57 +1063,117 @@ export function ProfileView({
           )
         )}
 
-        {tab === 'vision' && isOwnProfile && (
-          visionItems.length === 0 ? (
-            <div className="bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-12 text-center space-y-3">
-              <p className="font-serif italic text-2xl text-[#E8DCE0]">vision board is empty</p>
-              <button
-                type="button"
-                onClick={() => onNavigate('journal')}
-                className="px-4 py-2 text-xs font-medium bg-[#E8DCE0] text-[#161210] hover:bg-[#D6A586] rounded-xs cursor-pointer"
-              >
-                open vision board
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-3 gap-1.5 sm:gap-4">
-              {visionItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="relative aspect-square bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-xs overflow-hidden group"
+        {tab === 'vision' && isOwnProfile && (() => {
+          const groupNames = Array.from(
+            new Set(
+              visionItems
+                .map((i) => (i.groupName || '').trim())
+                .filter(Boolean),
+            ),
+          );
+          const activeFilter =
+            visionGroupFilter === 'all' || groupNames.includes(visionGroupFilter)
+              ? visionGroupFilter
+              : 'all';
+          const filteredVision =
+            activeFilter === 'all'
+              ? visionItems
+              : visionItems.filter((i) => (i.groupName || '').trim() === activeFilter);
+
+          if (visionItems.length === 0) {
+            return (
+              <div className="bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-sm p-12 text-center space-y-3">
+                <p className="font-serif italic text-2xl text-[#E8DCE0]">vision board is empty</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('journal')}
+                  className="px-4 py-2 text-xs font-medium bg-[#E8DCE0] text-[#161210] hover:bg-[#D6A586] rounded-xs cursor-pointer"
                 >
-                  {item.imageUrl ? (
-                    <div className="film-photo-frame w-full h-full">
-                      <img
-                        src={item.imageUrl}
-                        alt={item.caption}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover contrast-[0.96] saturate-[0.93]"
-                      />
-                    </div>
-                  ) : (
-                    <div className="w-full h-full p-3 sm:p-5 bg-gradient-to-b from-[#1D1C1A] to-[#2A2E2B] flex items-center justify-center text-center">
-                      <p className="font-serif italic text-xs sm:text-base text-[#E8DCE0] line-clamp-4">
-                        “{item.intention}”
-                      </p>
-                    </div>
-                  )}
-                  {onDeleteVision && (
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteVision(item.id)}
-                      aria-label={`delete ${item.caption}`}
-                      title="remove from vision board"
-                      className="absolute top-2 right-2 p-1.5 bg-[#161210]/85 border border-[#6F4B3B]/70 text-[#E8DCE0] hover:text-[#D6A586] hover:border-[#D6A586] rounded-xs transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  open vision board
+                </button>
+              </div>
+            );
+          }
+
+          return (
+            <div className="space-y-4">
+              {groupNames.length > 0 && (
+                <div className="flex items-center gap-1 p-1 bg-[#1D1C1A] border border-[#6F4B3B]/50 overflow-x-auto max-w-full w-fit rounded-xs">
+                  <button
+                    type="button"
+                    onClick={() => setVisionGroupFilter('all')}
+                    className={`px-3 py-1 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-xs ${
+                      activeFilter === 'all'
+                        ? 'bg-[#E8DCE0] text-[#161210] font-medium'
+                        : 'text-[#B4A4C9] hover:text-[#E8DCE0]'
+                    }`}
+                  >
+                    all ({visionItems.length})
+                  </button>
+                  {groupNames.map((gName) => {
+                    const count = visionItems.filter((i) => (i.groupName || '').trim() === gName).length;
+                    return (
+                      <button
+                        key={gName}
+                        type="button"
+                        onClick={() => setVisionGroupFilter(gName)}
+                        className={`px-3 py-1 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer rounded-xs ${
+                          activeFilter === gName
+                            ? 'bg-[#E8DCE0] text-[#161210] font-medium'
+                            : 'text-[#B4A4C9] hover:text-[#E8DCE0]'
+                        }`}
+                      >
+                        {gName} ({count})
+                      </button>
+                    );
+                  })}
                 </div>
-              ))}
+              )}
+
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-4">
+                {filteredVision.map((item) => (
+                  <div
+                    key={item.id}
+                    className="relative aspect-square bg-[#1D1C1A] border border-[#6F4B3B]/50 rounded-xs overflow-hidden group"
+                  >
+                    {item.imageUrl ? (
+                      <div className="film-photo-frame w-full h-full">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.caption}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover contrast-[0.96] saturate-[0.93]"
+                        />
+                      </div>
+                    ) : (
+                      <div className="w-full h-full p-3 sm:p-5 bg-gradient-to-b from-[#1D1C1A] to-[#2A2E2B] flex items-center justify-center text-center">
+                        <p className="font-serif italic text-xs sm:text-base text-[#E8DCE0] line-clamp-4">
+                          “{item.intention}”
+                        </p>
+                      </div>
+                    )}
+                    {item.groupName?.trim() && (
+                      <span className="absolute bottom-2 left-2 px-2 py-0.5 text-[10px] bg-[#161210]/85 text-[#E8DCE0] rounded-xs max-w-[75%] truncate">
+                        {item.groupName.trim()}
+                      </span>
+                    )}
+                    {onDeleteVision && (
+                      <button
+                        type="button"
+                        onClick={() => void onDeleteVision(item.id)}
+                        aria-label={`delete ${item.caption}`}
+                        title="remove from vision board"
+                        className="absolute top-2 right-2 p-1.5 bg-[#161210]/85 border border-[#6F4B3B]/70 text-[#E8DCE0] hover:text-[#D6A586] hover:border-[#D6A586] rounded-xs transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
-          )
-        )}
+          );
+        })()}
 
         {tab === 'playlists' && isOwnProfile && (
           playlists.length === 0 ? (

@@ -193,6 +193,7 @@
         "intention": { "type": "string", "minLength": 1, "maxLength": 320 },
         "category": { "type": "string", "enum": ["face", "body", "mindset", "lifestyle"] },
         "imageUrl": { "type": "string", "maxLength": 500 },
+        "groupName": { "type": "string", "maxLength": 60, "description": "Optional user-defined group name for organizing vision board pins together." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -74,6 +74,7 @@ export const FIELD_LIMITS = {
   visionCaption: 100,
   visionIntention: 320,
   visionImageUrl: 500,
+  visionGroupName: 60,
   glowUpTitle: 120,
   glowUpFeeling: 40,
   glowUpNote: 1500,
@@ -634,7 +635,7 @@ export function computeListenLeaderboard(profilesByUid: Record<string, PublicPro
 } {
   const candidates = Object.entries(profilesByUid)
     .filter(([, profile]) => {
-      if (!profile || profile.deactivated) return false;
+      if (!profile || profile.deactivated || isCreatorProfile(profile)) return false;
       const count = typeof profile.totalListens === 'number' ? profile.totalListens : 0;
       return count > 0;
     })
@@ -697,13 +698,22 @@ export function computeFullListenLeaderboard(
       return a.uid.localeCompare(b.uid);
     });
 
-  return sorted.map((item, idx) => ({
-    uid: item.uid,
-    position: idx + 1,
-    medalRank: idx < 3 && item.totalListens > 0 ? ((idx + 1) as ListenRank) : undefined,
-    totalListens: item.totalListens,
-    profile: item.profile,
-  }));
+  let eligibleMedalCounter = 0;
+  return sorted.map((item, idx) => {
+    const eligible = !isCreatorProfile(item.profile) && item.totalListens > 0;
+    let medalRank: ListenRank | undefined;
+    if (eligible && eligibleMedalCounter < 3) {
+      eligibleMedalCounter += 1;
+      medalRank = eligibleMedalCounter as ListenRank;
+    }
+    return {
+      uid: item.uid,
+      position: idx + 1,
+      medalRank,
+      totalListens: item.totalListens,
+      profile: item.profile,
+    };
+  });
 }
 
 export interface FollowEdge {
@@ -838,6 +848,7 @@ export interface VisionItem {
   intention: string;
   category: VisionCategory;
   imageUrl: string;
+  groupName?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -848,6 +859,7 @@ export interface PinterestBoard {
   description: string;
   pinCount: number;
   coverUrl: string;
+  privacy?: 'PUBLIC' | 'SECRET' | 'PROTECTED';
 }
 
 export interface PinterestPin {

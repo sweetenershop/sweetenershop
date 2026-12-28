@@ -64,6 +64,7 @@ import {
   getConversationId,
   getListeningDaysCount,
   getTotalListens,
+  isCreatorProfile,
   isFreePackageTier,
   isRoutineDayListened,
   FIELD_LIMITS,
@@ -611,8 +612,10 @@ export default function App() {
   );
   const myUnredeemedPrize = useMemo(
     () =>
-      uid ? monthlyWinners.find((w) => w.winnerUid === uid && !w.redeemed) || null : null,
-    [monthlyWinners, uid],
+      uid && !isAdmin && !isCreatorProfile(currentPublicProfile)
+        ? monthlyWinners.find((w) => w.winnerUid === uid && !w.redeemed) || null
+        : null,
+    [monthlyWinners, uid, isAdmin, currentPublicProfile],
   );
 
   // Sync existing user's private listenCounts sum to publicProfiles/{uid}.totalListens so
@@ -2052,6 +2055,10 @@ export default function App() {
       pushToast('could not find that listener profile.');
       return;
     }
+    if (isCreatorProfile(target)) {
+      pushToast('the creator account is not eligible for the monthly prize.');
+      return;
+    }
     const path = `monthlyWinners/${payload.monthKey}`;
     try {
       const winnerDocRef = doc(db, 'monthlyWinners', payload.monthKey);
@@ -2256,19 +2263,49 @@ export default function App() {
     intention: string;
     category: VisionCategory;
     imageUrl: string;
+    groupName?: string;
   }) {
     if (!uid) return;
     const path = `users/${uid}/visionItems`;
+    const cleanGroup = (payload.groupName || '').trim().slice(0, FIELD_LIMITS.visionGroupName);
     try {
       await addDoc(collection(db, path), {
         ownerId: uid,
-        ...payload,
+        caption: payload.caption,
+        intention: payload.intention,
+        category: payload.category,
+        imageUrl: payload.imageUrl,
+        ...(cleanGroup ? { groupName: cleanGroup } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      pushToast('pinned to your vision board.');
+      pushToast(cleanGroup ? `pinned to “${cleanGroup}”.` : 'pinned to your vision board.');
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+
+  async function handleAssignVisionGroup(itemIds: string[], groupName: string) {
+    if (!uid || itemIds.length === 0) return;
+    const cleanGroup = groupName.trim().slice(0, FIELD_LIMITS.visionGroupName);
+    const uniqueIds = Array.from(new Set(itemIds)).slice(0, 200);
+    const path = `users/${uid}/visionItems`;
+    try {
+      const batch = writeBatch(db);
+      uniqueIds.forEach((itemId) => {
+        batch.update(doc(db, 'users', uid, 'visionItems', itemId), {
+          groupName: cleanGroup,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+      pushToast(
+        cleanGroup
+          ? `grouped ${uniqueIds.length} ${uniqueIds.length === 1 ? 'pin' : 'pins'} into “${cleanGroup}”.`
+          : `ungrouped ${uniqueIds.length} ${uniqueIds.length === 1 ? 'pin' : 'pins'}.`,
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
     }
   }
 
@@ -3463,6 +3500,7 @@ export default function App() {
             onUpdateEntry={handleUpdateEntry}
             onDeleteEntry={handleDeleteEntry}
             onCreateVision={handleCreateVision}
+            onAssignVisionGroup={handleAssignVisionGroup}
             onDeleteVision={handleDeleteVision}
           />
         )}

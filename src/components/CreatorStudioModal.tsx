@@ -7,6 +7,7 @@ import {
   formatMonthKeyLabel,
   getCurrentMonthKey,
   getOrderRefCode,
+  isCreatorProfile,
   isFreePackageTier,
   isValidOptionalYouTubeUrl,
   isValidPayPalUrl,
@@ -671,9 +672,9 @@ export function CreatorStudioModal({
                         className="flex-1 px-3 py-2 text-xs border border-[#D4D4D8] bg-white outline-none"
                       >
                         {topThree.length === 0 &&
-                          Object.entries(profilesByUid).length === 0 && (
-                            <option value="">no listeners yet</option>
-                          )}
+                          Object.values(profilesByUid).every(
+                            (p) => !p || p.deactivated || isCreatorProfile(p),
+                          ) && <option value="">no eligible listeners yet</option>}
                         {topThree.map((entry) => (
                           <option key={entry.uid} value={entry.uid}>
                             #{entry.rank} — @{entry.profile.handle || entry.profile.displayName} (
@@ -683,7 +684,9 @@ export function CreatorStudioModal({
                         {Object.entries(profilesByUid)
                           .filter(
                             ([id, p]) =>
-                              !p.deactivated && !topThree.some((entry) => entry.uid === id),
+                              !p.deactivated &&
+                              !isCreatorProfile(p) &&
+                              !topThree.some((entry) => entry.uid === id),
                           )
                           .map(([id, p]) => (
                             <option key={id} value={id}>

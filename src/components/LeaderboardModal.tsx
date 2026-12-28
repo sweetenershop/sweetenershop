@@ -153,6 +153,7 @@ export function LeaderboardModal({
                   ? entry.profile.avatarUrl
                   : '';
               const isSelf = Boolean(currentUid && entry.uid === currentUid);
+              const isCreator = isCreatorProfile(entry.profile);
               const meta = entry.medalRank ? LISTEN_RANK_META[entry.medalRank] : null;
 
               return (
@@ -187,7 +188,7 @@ export function LeaderboardModal({
                         <span className="truncate">{displayName}</span>
                         {isVerifiedProfile(entry.profile) && (
                           <VerifiedBadge
-                            kind={isCreatorProfile(entry.profile) ? 'creator' : 'verified'}
+                            kind={isCreator ? 'creator' : 'verified'}
                             size="xs"
                           />
                         )}
@@ -200,7 +201,7 @@ export function LeaderboardModal({
                     </div>
                     <div className="flex items-center gap-1.5 text-xs min-w-0">
                       {handle && <span className="text-[#C7B6D4] truncate">@{handle}</span>}
-                      {meta && (
+                      {meta ? (
                         <>
                           {handle && (
                             <span aria-hidden="true" className="text-[#6F4B3B]">
@@ -211,7 +212,18 @@ export function LeaderboardModal({
                             {meta.shortLabel} place
                           </span>
                         </>
-                      )}
+                      ) : isCreator ? (
+                        <>
+                          {handle && (
+                            <span aria-hidden="true" className="text-[#6F4B3B]">
+                              ·
+                            </span>
+                          )}
+                          <span className="text-[11px] text-[#B4A4C9] shrink-0">
+                            creator · no badge or prize
+                          </span>
+                        </>
+                      ) : null}
                     </div>
                   </div>
 
